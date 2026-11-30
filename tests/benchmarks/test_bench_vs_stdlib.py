@@ -212,7 +212,7 @@ READ_CASES: list[ReadCase] = [
     ReadCase(
         "dict-iterate-1k",
         {"plain": lambda: dict(_DICT_1K), "tracked": lambda: TrackedDict(_DICT_1K)},
-        lambda c: [k for k in c],  # noqa: C416 - iteration itself is what is timed
+        lambda c: [k for k in c],  # noqa: C416  # iteration itself is what is timed
         1,
     ),
     ReadCase(
@@ -230,7 +230,7 @@ READ_CASES: list[ReadCase] = [
     ReadCase(
         "list-iterate-1k",
         {"plain": lambda: list(_LIST_1K), "tracked": lambda: TrackedList(_LIST_1K)},
-        lambda c: [x for x in c],  # noqa: C416 - iteration itself is what is timed
+        lambda c: [x for x in c],  # noqa: C416  # iteration itself is what is timed
         1,
     ),
     ReadCase(
