@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796040290280,
+  "lastUpdate": 1796062563978,
   "repoUrl": "https://github.com/endavis/pydatatracker",
   "entries": {
     "Benchmark": [
@@ -6915,6 +6915,149 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.0000010122819473847133",
             "extra": "mean: 13.711645146143237 usec\nrounds: 76764"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4c26fdd820d971735537c750a1df512669ac31ff",
+          "message": "chore: synchronize with pyproject-template c414996 (merges PR #147, addresses #144)\n\nSyncs the following template improvements (f4a9ff2...c414996):\n- endavis/pyproject-template#1194 (fix: tag the release PR's merge commit in release_tag, not the tip of main)\n- endavis/pyproject-template#1195 (fix: probe the project venv in install_check_or_skip, not uv pip show)\n- endavis/pyproject-template#1202 (fix: head the release changelog section with the version, not Unreleased)\n- endavis/pyproject-template#1203 (fix: push in doit pr when the branch's upstream is another branch)\n- endavis/pyproject-template#1204 (fix: keep Unix execute bits when extracting the template zip)\n- endavis/pyproject-template#1205 (fix: say the environment does not match uv.lock in the drift warning)\n- endavis/pyproject-template#1206 (docs: warn that the ruff-fix hook deletes an import added before its first use)\n- endavis/pyproject-template#1207 (fix: list the default task's tasks without reopening doit's database)\n- endavis/pyproject-template#1209 (docs: tell contributors that commits to main must be signed)\n- endavis/pyproject-template#1211 (fix: require a linked issue on docs-only PRs, as CONTRIBUTING's rule does)\n- endavis/pyproject-template#1213 (fix: keep a merged worktree in place while anything is mounted inside it)\n- endavis/pyproject-template#1215 (docs: make AGENTS.md's changelog rule depend on update_changelog_on_bump)\n- endavis/pyproject-template#1217 (fix: reject closing keywords in commit messages)\n- endavis/pyproject-template#1219 (fix: make the Codecov upload opt-in and authenticate with OIDC)\n- endavis/pyproject-template#1222 (docs: say Dependabot rebases its own PRs; manual rebase is the fallback)\n- endavis/pyproject-template#1223 (chore: group dependabot minor/patch updates into one PR per ecosystem)\n- endavis/pyproject-template#1230 (feat: enforce conventional type prefix on issue titles in doit issue)\n- endavis/pyproject-template#1232 (chore: group type stubs and build requirements into dev-dependencies)\n- endavis/pyproject-template#1237 (docs: record the heredoc mv-plus-pipe block as an accepted false positive)\n- endavis/pyproject-template#1239 (feat: let a project add rebuildable names for doit pr_merge's worktree removal)\n- endavis/pyproject-template#1243 (chore: share pre-commit's hook cache across projects instead of tmp/.pre-commit)\n- endavis/pyproject-template#1244 (feat: give unresolvable write targets their own block reason in the dangerous-command hook)\n- endavis/pyproject-template#1246 (chore: remove stale nosec ids and give every nosec and noqa a reason)\n- endavis/pyproject-template#1247 (chore: remove nosec comments bandit never applies and guard against them)\n- endavis/pyproject-template#1248 (fix: number any ADR heading in a body and add new ADRs to the index and nav)\n- endavis/pyproject-template#1250 (fix: anchor bandit exclude_dirs entries so they cannot match inside src or tools)\n- endavis/pyproject-template#1252 (fix: keep the checkout revision out of the hook's pathspec checks)\n- endavis/pyproject-template#1254 (fix: stop the template update check caching the template head)\n- endavis/pyproject-template#1262 (fix: run CI jobs on the Python that setup-python installs)\n- endavis/pyproject-template#1263 (fix: place doit adr nav entries beside their series, not after a group header)\n- endavis/pyproject-template#1264 (feat: run coverage in its own CI job instead of a matrix step)\n- endavis/pyproject-template#1267 (chore: use setup-uv's built-in cache instead of a separate actions/cache step)\n- endavis/pyproject-template#1270 (fix: build project name and repo URLs from the PyPI and repo names when configuring)\n- endavis/pyproject-template#1271 (fix: allow documented paths that configuration renames or sheds)\n- endavis/pyproject-template#1273 (fix: catch selected tests that read files mutmut does not copy into mutants/)\n- endavis/pyproject-template#1276 (fix: count a path built from __file__ only when git tracks it)\n- endavis/pyproject-template#1277 (fix: reject an also_copy file entry under a subdirectory)\n- endavis/pyproject-template#1279 (fix: scan only committed markdown in test_docs_dev_sync)\n- endavis/pyproject-template#1281 (fix: judge the merge and bare-push branch checks where the git command runs)\n- endavis/pyproject-template#1286 (feat: point implement-issue and mutation-triage at a portable-tests rule)\n- endavis/pyproject-template#1289 (fix: reconfigure doit's stdout and stderr to UTF-8 at startup)\n- endavis/pyproject-template#1290 (fix: ship a .gitattributes that checks text files out with LF)\n- endavis/pyproject-template#1294 (fix: isolate test git fixtures from the developer's global git config)\n- endavis/pyproject-template#1295 (fix: run the doit optional-tool guard without a POSIX shell)\n- endavis/pyproject-template#1296 (chore: run doit tasks in the Windows CI job on Git's default line endings)\n- endavis/pyproject-template#1298 (fix: pass the doit publish token to uv publish through UV_PUBLISH_TOKEN)\n- endavis/pyproject-template#1300 (fix: keep the CmdAction subclass ignore valid when disallow_subclassing_any is off)\n- endavis/pyproject-template#1303 (fix: keep doit tooling type-clean when a project follows doit's untyped imports)\n- endavis/pyproject-template#1304 (fix: make the mutmut path-scanner self-tests independent of tracked files)\n- endavis/pyproject-template#1307 (feat: type-check shipped tooling under variant downstream mypy configs)\n- endavis/pyproject-template#1309 (fix: check only the Windows doit-task steps in TestWindowsDoitTasks)\n- endavis/pyproject-template#1310 (fix: follow only an unconditional cd chain in the protected-branch push check)\n- endavis/pyproject-template#1312 (fix: judge every git merge in a command in the protected-branch merge check)\n- endavis/pyproject-template#1314 (fix: ship a placeholder-free CHANGELOG.md)\n- endavis/pyproject-template#1317 (fix: reset CHANGELOG.md to an empty Unreleased when configuring a project)\n- endavis/pyproject-template#1318 (fix: skip the root CHANGELOG.md in the documented-path and link tests)\n- endavis/pyproject-template#1320 (fix: append a heredoc hint when a data heredoc body alone trips a hook block)\n- endavis/pyproject-template#1322 (chore: print test durations in CI and build the worktree test repo once)\n- endavis/pyproject-template#1326 (fix: bump virtualenv in uv.lock past PYSEC-2026-4402)\n- endavis/pyproject-template#1324 (chore: load the dangerous-command hook once per test module)\n- endavis/pyproject-template#1328 (docs: point implement-issue at the branch-update procedure and scope the --force rule)\n- endavis/pyproject-template#1331 (chore: add timeouts, JUnit artifacts, a run summary and cache logging to CI jobs)\n- endavis/pyproject-template#1332 (feat: add a ci-triage skill and a doit ci_timings helper)\n- endavis/pyproject-template#1338 (chore: run Dependabot at 00:01 UTC Monday instead of 09:00)\n- endavis/pyproject-template#1345 (fix: size doit test xdist workers from usable CPUs, not -n auto)\n- endavis/pyproject-template#1346 (fix: let doit cleanup remove read-only files on Windows)\n- endavis/pyproject-template#1347 (docs: template-sync guidance on minor vs major dependency bumps)\n- endavis/pyproject-template#1348 (fix: catch a malformed JUnit artifact in doit ci_timings)\n- endavis/pyproject-template#1349 (fix: let the coverage job in ci.yml need jobs besides setup)\n- endavis/pyproject-template#1350 (feat: divide doit test's xdist workers among the user's live test runs)\n\nProject-specific choices (see the sync plan on #144):\n- pyproject.toml keeps dependencies = [] and rich as a dev dependency; upstream\n  dev-dependency floors adopted and uv.lock regenerated (no locked package moved)\n- workflows keep the pydatatracker import and the benchmark --ignore line\n- Codecov upload is now opt-in (CODECOV_ENABLED) and stays off here\n- CHANGELOG.md, README.md and pre-existing local divergence left as-is\n- template sync point recorded as c4149966d925c414245eef2a2452df40a43188e5\n\nAddresses #144\n\n\nClaude-Session: https://claude.ai/code/session_01NXu1sdZnEBqCm2hokiogHD\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-11-30T18:15:00Z",
+          "tree_id": "c09f6ef5e69d9e1ebfe94206c157305fc9f38eb4",
+          "url": "https://github.com/endavis/pydatatracker/commit/4c26fdd820d971735537c750a1df512669ac31ff"
+        },
+        "date": 1796062563259,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_core.py::test_bench_trackeddict_default",
+            "value": 671.5475092754931,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00006374662555250786",
+            "extra": "mean: 1.4890979211267743 msec\nrounds: 710"
+          },
+          {
+            "name": "tests/benchmarks/test_bench_core.py::test_bench_trackeddict_snapshots",
+            "value": 159.75034918708394,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0003419907494393604",
+            "extra": "mean: 6.259767224852185 msec\nrounds: 169"
+          },
+          {
+            "name": "tests/benchmarks/test_bench_core.py::test_bench_trackeddict_actor",
+            "value": 677.0973139721717,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000039923706966329855",
+            "extra": "mean: 1.4768925815604392 msec\nrounds: 705"
+          },
+          {
+            "name": "tests/benchmarks/test_bench_core.py::test_bench_trackedlist_append",
+            "value": 716.4767693825158,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00006354496172506749",
+            "extra": "mean: 1.3957186649077737 msec\nrounds: 758"
+          },
+          {
+            "name": "tests/benchmarks/test_bench_core.py::test_bench_trackedlist_append_capped",
+            "value": 711.878004272332,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000018278564021308608",
+            "extra": "mean: 1.404735072580562 msec\nrounds: 744"
+          },
+          {
+            "name": "tests/benchmarks/test_bench_core.py::test_bench_trackedlist_append_with_history[100]",
+            "value": 111876.845957458,
+            "unit": "iter/sec",
+            "range": "stddev: 8.477374994940393e-7",
+            "extra": "mean: 8.938400000838934 usec\nrounds: 30"
+          },
+          {
+            "name": "tests/benchmarks/test_bench_core.py::test_bench_trackedlist_append_with_history[1000]",
+            "value": 47837.505563743296,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00001170078939104146",
+            "extra": "mean: 20.904099998849308 usec\nrounds: 30"
+          },
+          {
+            "name": "tests/benchmarks/test_bench_core.py::test_bench_trackedlist_append_with_history[10000]",
+            "value": 23531.718795960227,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00000899608288340929",
+            "extra": "mean: 42.49583333333362 usec\nrounds: 30"
+          },
+          {
+            "name": "tests/benchmarks/test_bench_core.py::test_bench_trackedlist_insert_front_no_children[1000]",
+            "value": 82870.86785789697,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000005168387686925834",
+            "extra": "mean: 12.066966665713608 usec\nrounds: 30"
+          },
+          {
+            "name": "tests/benchmarks/test_bench_core.py::test_bench_trackedlist_insert_front_no_children[10000]",
+            "value": 55110.689819510335,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000006377425553703087",
+            "extra": "mean: 18.145300000327325 usec\nrounds: 30"
+          },
+          {
+            "name": "tests/benchmarks/test_bench_core.py::test_bench_trackedlist_insert_front_no_children[20000]",
+            "value": 30418.744436042416,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000003885020345409405",
+            "extra": "mean: 32.8744666665178 usec\nrounds: 30"
+          },
+          {
+            "name": "tests/benchmarks/test_bench_core.py::test_bench_trackedlist_pop_front_no_children[1000]",
+            "value": 87910.02702530072,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0000035893160325278042",
+            "extra": "mean: 11.375266665680783 usec\nrounds: 30"
+          },
+          {
+            "name": "tests/benchmarks/test_bench_core.py::test_bench_trackedlist_pop_front_no_children[10000]",
+            "value": 49354.6062647293,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000011029423465995333",
+            "extra": "mean: 20.261533333609805 usec\nrounds: 30"
+          },
+          {
+            "name": "tests/benchmarks/test_bench_core.py::test_bench_trackedlist_pop_front_no_children[20000]",
+            "value": 35630.93477700069,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000004270416208240955",
+            "extra": "mean: 28.065500000451493 usec\nrounds: 30"
+          },
+          {
+            "name": "tests/benchmarks/test_bench_trackedattr.py::test_bench_trackedattr_create_monitored",
+            "value": 23325.262299431633,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000003734712509409835",
+            "extra": "mean: 42.87197233466339 usec\nrounds: 25447"
+          },
+          {
+            "name": "tests/benchmarks/test_bench_trackedattr.py::test_bench_trackedattr_update",
+            "value": 101333.44682647292,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000002271811435391412",
+            "extra": "mean: 9.868410000031247 usec\nrounds: 200"
+          },
+          {
+            "name": "tests/benchmarks/test_bench_trackedattr.py::test_bench_trackedattr_create_declared",
+            "value": 73289.2170750194,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0000016562576048562166",
+            "extra": "mean: 13.64457201086474 usec\nrounds: 80717"
           }
         ]
       }
