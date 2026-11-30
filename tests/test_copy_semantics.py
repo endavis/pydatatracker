@@ -11,7 +11,7 @@ from pydatatracker import TrackedAttr, TrackedDict, TrackedList
 from pydatatracker.types._trackbase import _TRACKING_RUNTIME_KEYS, TrackBase
 
 
-def _pickle_round_trip(obj: Any) -> Any:  # noqa: ANN401
+def _pickle_round_trip(obj: Any) -> Any:  # noqa: ANN401  # round-trips any tracked object
     return pickle.loads(pickle.dumps(obj))
 
 
@@ -23,7 +23,7 @@ IDS = ["copy", "deepcopy", "pickle"]
 class RequiredArgDict(TrackedDict):
     """Required ctor arg and a keyword-only extra; ``__init__`` must not be called."""
 
-    def __init__(self, required: str, *, extra: int = 0, **kwargs: Any) -> None:  # noqa: ANN401
+    def __init__(self, required: str, *, extra: int = 0, **kwargs: Any) -> None:  # noqa: ANN401  # forwards arbitrary tracking kwargs
         super().__init__(**kwargs)
         self.required = required
         self.extra = extra
@@ -60,7 +60,7 @@ class PlainAttr(TrackedAttr):
         self.tracking_add_attribute_to_monitor("a")
 
 
-def _actions(obj: Any) -> list[str]:  # noqa: ANN401
+def _actions(obj: Any) -> list[str]:  # noqa: ANN401  # accepts any tracked object
     return [c.extra["action"] for c in obj.tracking_changes()]
 
 
@@ -198,7 +198,7 @@ def test_observers_are_not_copied(duplicate: Callable[[Any], Any]) -> None:
     calls: list[Any] = []
 
     class Holder:
-        def method(self, entry: Any) -> None:  # noqa: ANN401
+        def method(self, entry: Any) -> None:  # noqa: ANN401  # entry type is irrelevant to the test
             calls.append(entry)
 
     holder = Holder()

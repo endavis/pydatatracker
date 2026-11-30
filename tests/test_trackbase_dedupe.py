@@ -20,7 +20,7 @@ class Holder(TrackedAttr):
             self.tracking_add_attribute_to_monitor("child")
 
 
-def _make(kind: str) -> Any:  # noqa: ANN401
+def _make(kind: str) -> Any:  # noqa: ANN401  # returns whichever tracked type the kind names
     if kind == "dict":
         return TrackedDict(tracking_auto_convert=True)
     if kind == "list":
@@ -28,7 +28,7 @@ def _make(kind: str) -> Any:  # noqa: ANN401
     return Holder()
 
 
-def _attach(parent: Any, child: Any) -> None:  # noqa: ANN401
+def _attach(parent: Any, child: Any) -> None:  # noqa: ANN401  # parent and child are any tracked container type
     if isinstance(parent, TrackedDict):
         parent["k"] = child
     elif isinstance(parent, TrackedList):
@@ -157,7 +157,7 @@ def test_multi_parent_forwarding_records_once_each() -> None:
         ("attr", "name", ".name"),
     ],
 )
-def test_format_tree_location(kind: str, location: Any, expected: str | None) -> None:  # noqa: ANN401
+def test_format_tree_location(kind: str, location: Any, expected: str | None) -> None:  # noqa: ANN401  # parametrized location of varying type
     obj = _make(kind)
     type_name = {"dict": "TrackedDict", "list": "TrackedList", "attr": "TrackedAttr"}[kind]
     result = obj._tracking_format_tree_location(location)

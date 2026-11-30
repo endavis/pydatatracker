@@ -63,7 +63,7 @@ def _new_id() -> str:
     Cheaper than ``uuid4().hex``; the value is random but not an RFC 4122 v4 UUID.
     """
     # Ids are opaque labels for dedup, equality and filenames, never secrets (#68).
-    return f"{getrandbits(128):032x}"  # nosec B311
+    return f"{getrandbits(128):032x}"  # nosec B311  # opaque dedup id, not a secret
 
 
 def _next_timestamp() -> datetime.datetime:

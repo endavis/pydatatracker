@@ -442,7 +442,7 @@ def test_attr_other_children_forward_after_delete() -> None:
 
 def test_attr_delete_unmonitored_attribute_and_shared_child() -> None:
     holder = Holder()
-    setattr(holder, "plain", 1)  # noqa: B010
+    setattr(holder, "plain", 1)  # noqa: B010  # mirrors the delattr below on an undeclared attribute
     delattr(holder, "plain")
     assert not hasattr(holder, "plain")
 
@@ -479,7 +479,7 @@ def test_attr_declared_field_overwrite_unlinks_child() -> None:
     old = obj.child
     assert isinstance(old, TrackedDict)
 
-    setattr(obj, "child", 5)  # noqa: B010
+    setattr(obj, "child", 5)  # noqa: B010  # setattr with a value whose type mypy rejects for the declared attribute
     before = len(obj.tracking_changes())
     old["s"] = 2
 

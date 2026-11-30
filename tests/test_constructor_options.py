@@ -102,9 +102,9 @@ def test_name_and_created_are_read_only(cls: type[TrackBase]) -> None:
     assert obj.tracking_created.tzinfo is not None
     assert obj.tracking_created.utcoffset() == datetime.timedelta(0)
     with pytest.raises(AttributeError):
-        setattr(obj, "tracking_name", "other")  # noqa: B010
+        setattr(obj, "tracking_name", "other")  # noqa: B010  # setattr keeps mypy from rejecting a write to a read-only attribute
     with pytest.raises(AttributeError):
-        setattr(obj, "tracking_created", datetime.datetime.now(datetime.UTC))  # noqa: B010
+        setattr(obj, "tracking_created", datetime.datetime.now(datetime.UTC))  # noqa: B010  # setattr keeps mypy from rejecting a write to a read-only attribute
 
 
 def test_original_value_public() -> None:
