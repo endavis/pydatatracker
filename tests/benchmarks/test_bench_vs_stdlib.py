@@ -6,7 +6,7 @@ ratio. One ``ReadCase`` / ``MutateCase`` holds both sides' factories and the
 operation, so the sides cannot drift apart.
 
 The comparison is not run in CI (see ``.github/workflows/benchmark.yml``); run
-it locally with ``uv run doit benchmark``. See ``docs/usage/performance.md``.
+it locally with ``uv run doit benchmark_run``. See ``docs/usage/performance.md``.
 """
 
 from collections.abc import Callable
