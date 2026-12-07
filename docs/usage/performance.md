@@ -33,7 +33,7 @@ Constants in the test file: `SIZE = 1_000`, `BATCH = 200`, `READ_LOOP = 1_000`, 
 ## How to reproduce
 
 ```bash
-uv run doit benchmark
+uv run doit benchmark_run
 # or only this file, with the columns used below:
 uv run pytest tests/benchmarks/test_bench_vs_stdlib.py --benchmark-enable --benchmark-only \
     --benchmark-columns=mean,median,rounds -p no:randomly
