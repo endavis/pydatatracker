@@ -38,15 +38,15 @@ class ChangeCollector:
         self.include_init_events = include_init_events
         self._changes: deque[ChangeLogEntry] = deque(maxlen=self.capacity)
 
-    def __call__(self, change: ChangeLogEntry) -> None:  # pragma: no cover - trivial
+    def __call__(self, change: ChangeLogEntry) -> None:
         if not self.include_init_events and change.extra.get("action") == "init":
             return
         self._changes.append(change)
 
-    def __len__(self) -> int:  # pragma: no cover - trivial
+    def __len__(self) -> int:
         return len(self._changes)
 
-    def __bool__(self) -> bool:  # pragma: no cover
+    def __bool__(self) -> bool:
         return bool(self._changes)
 
     def clear(self) -> None:
@@ -69,7 +69,7 @@ class ChangeCollector:
 
         return [entry for entry in self._changes if entry.extra.get("action") == action]
 
-    def __iter__(self) -> Iterable[ChangeLogEntry]:  # pragma: no cover
+    def __iter__(self) -> Iterable[ChangeLogEntry]:
         return iter(self._changes)
 
 
