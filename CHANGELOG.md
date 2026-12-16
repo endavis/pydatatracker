@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- An observer registered with `weak=True` that is a bound method of a builtin, such as
+  `some_list.append`, is no longer silently dropped (#172). It is held through a weak reference
+  to its owner. When the owner cannot be weakly referenced, it is kept as a strong reference.
+
 ## [0.2.0] - 2026-11-06
 
 ### Breaking changes
