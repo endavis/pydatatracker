@@ -154,3 +154,98 @@ def test_unweakrefable_callable_falls_back_to_strong() -> None:
     tracked = TrackedDict()
     tracked.tracking_add_observer(print, weak=True)
     tracked.tracking_remove_observer(print)
+
+
+# --- registry and reference semantics (#167) ---
+
+
+class _SlotCallable:
+    """Callable that cannot be weakly referenced: ``__slots__`` and no ``__weakref__``."""
+
+    __slots__ = ("calls",)
+
+    def __init__(self) -> None:
+        self.calls: list[object] = []
+
+    def __call__(self, entry: object) -> None:
+        self.calls.append(entry)
+
+
+def test_unweakrefable_callable_registered_weak_is_held_strongly() -> None:
+    tracked = TrackedDict()
+    observer = _SlotCallable()
+    with pytest.raises(TypeError):
+        weakref.ref(observer)
+    tracked.tracking_add_observer(observer, weak=True)
+    tracked["a"] = 1
+    assert len(observer.calls) == 1
+
+
+def test_remove_observer_keeps_the_other_registered_observer() -> None:
+    tracked = TrackedDict()
+    calls: list[str] = []
+
+    def first(_entry: object) -> None:
+        calls.append("first")
+
+    def second(_entry: object) -> None:
+        calls.append("second")
+
+    tracked.tracking_add_observer(first)
+    tracked.tracking_add_observer(second)
+    tracked.tracking_remove_observer(first)
+    tracked["a"] = 1
+    assert calls == ["second"]
+
+
+def test_default_priority_runs_before_a_higher_priority_number() -> None:
+    tracked = TrackedDict()
+    calls: list[str] = []
+
+    def late(_entry: object) -> None:
+        calls.append("late")
+
+    def default(_entry: object) -> None:
+        calls.append("default")
+
+    tracked.tracking_add_observer(late, priority=51)
+    tracked.tracking_add_observer(default)
+    tracked["a"] = 1
+    assert calls == ["default", "late"]
+
+
+def test_same_observer_registered_twice_is_called_once() -> None:
+    tracked = TrackedDict()
+    calls: list[object] = []
+
+    def observer(entry: object) -> None:
+        calls.append(entry)
+
+    tracked.tracking_add_observer(observer)
+    tracked.tracking_add_observer(observer)
+    tracked["a"] = 1
+    assert len(calls) == 1
+
+
+def test_collected_weak_observer_entry_is_removed_on_notify() -> None:
+    tracked = TrackedDict()
+    obs = _Obs(_Counter())
+    tracked.tracking_add_observer(obs.on_change, weak=True)
+    assert len(tracked._tracking_observers[50]) == 1
+    del obs
+    gc.collect()
+    tracked["a"] = 1
+    assert tracked._tracking_observers[50] == []
+
+
+def test_collected_weak_observer_does_not_stop_a_live_one() -> None:
+    tracked = TrackedDict()
+    obs = _Obs(_Counter())
+    live = _Counter()
+    live_obs = _Obs(live)
+    tracked.tracking_add_observer(obs.on_change, weak=True)
+    tracked.tracking_add_observer(live_obs.on_change, weak=True)
+    del obs
+    gc.collect()
+    tracked["a"] = 1
+    assert live.calls == 1

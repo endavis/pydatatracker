@@ -122,6 +122,26 @@ def test_tracked_dict_snapshot_opt_in_records_repr() -> None:
     assert "data_pre_change" not in change2.extra
 
 
+def test_snapshot_pre_change_is_the_repr_before_the_mutation() -> None:
+    tracked = TrackedDict(tracking_capture_snapshots=True)
+    before = repr(tracked)
+    tracked["a"] = 1
+    assert tracked.tracking_changes()[-1].extra["data_pre_change"] == before
+
+
+def test_snapshots_off_never_take_a_repr() -> None:
+    class _Probe:
+        reprs = 0
+
+        def __repr__(self) -> str:
+            type(self).reprs += 1
+            return "probe"
+
+    tracked = TrackedDict({"p": _Probe()}, tracking_record_init=False)
+    tracked["x"] = 1
+    assert _Probe.reprs == 0
+
+
 def test_forwarded_child_change_is_recorded_once_on_parent() -> None:
     """A change forwarded from a nested child appears exactly once in the parent log."""
     parent = TrackedDict({"child": {"state": "draft"}}, tracking_auto_convert=True)

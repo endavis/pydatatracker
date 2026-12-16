@@ -57,6 +57,7 @@ class PlainAttr(TrackedAttr):
         super().__init__()
         self.a = 1
         self.b = 2
+        self.items: list[int] = [1]
         self.tracking_add_attribute_to_monitor("a")
 
 
@@ -257,6 +258,35 @@ def test_shallow_copy_does_not_share_attr_bookkeeping() -> None:
     clone = copy.copy(original)
     clone.tracking_add_attribute_to_monitor("b")
     assert "b" not in original._tracking_attributes_to_monitor
+
+
+def test_shallow_copy_keeps_an_unmonitored_list_attribute_shared() -> None:
+    original = PlainAttr()
+    clone = copy.copy(original)
+    assert clone.items is original.items
+
+
+@pytest.mark.parametrize("duplicate", ALL, ids=IDS)
+def test_copy_init_entry_records_the_copy_contents(duplicate: Callable[[Any], Any]) -> None:
+    original = TrackedDict({"a": 1})
+    original["b"] = 2
+    clone = duplicate(original)
+    entry = clone.tracking_changes()[0]
+    assert entry.extra["action"] == "init"
+    assert entry.extra["init_data"] == str(clone)
+
+
+@pytest.mark.parametrize("duplicate", DEEP, ids=["deepcopy", "pickle"])
+def test_restored_child_keeps_its_own_lock_state(duplicate: Callable[[Any], Any]) -> None:
+    parent = TrackedDict()
+    child = TrackedDict({"x": 0})
+    parent["c"] = child
+    child.lock()
+    clone = duplicate(parent)
+    restored = clone["c"]
+    with pytest.raises(RuntimeError):
+        restored["x"] = 1
+    assert "unlock" not in _actions(restored)
 
 
 # --- shallow copy with children --------------------------------------------

@@ -703,3 +703,242 @@ def test_observer_storing_a_node_across_trees_raises_and_changes_nothing() -> No
     assert "x" not in a
     assert node._tracking_uuid not in a._tracking_child_tracked_items
     assert a._tracking_tree_lock is not b._tracking_tree_lock
+
+
+def test_cross_tree_observer_store_message_is_exact() -> None:
+    a = TrackedDict()
+    b = TrackedDict({"n": {}}, tracking_auto_convert=True)
+    node = b["n"]
+
+    def _cross(entry: ChangeLogEntry) -> None:
+        if entry.extra.get("location") == "go" and entry.tracked_item_uuid == b._tracking_uuid:
+            a["x"] = node
+
+    b.tracking_add_observer(_cross)
+    with pytest.raises(RuntimeError) as excinfo:
+        b["go"] = 1
+    assert str(excinfo.value) == (
+        "Cannot link a tracked container while this thread is mutating both "
+        "trees: an observer of one tree stored one of its nodes into the other."
+    )
+
+
+# ---- premerge and link-merge outcomes ----------------------------------------
+
+
+class _RejectTrackedList(TrackedList):
+    def _tracking_convert_item(self, value: object, location: object = "") -> object:
+        if isinstance(value, TrackBase):
+            raise TypeError("tracked rejected")
+        return super()._tracking_convert_item(value, location)
+
+
+class _RejectTrackedDict(TrackedDict):
+    def _tracking_convert_item(self, value: object, location: object = "") -> object:
+        if isinstance(value, TrackBase):
+            raise TypeError("tracked rejected")
+        return super()._tracking_convert_item(value, location)
+
+
+def _assert_merged_not_child(parent: TrackBase, other: TrackBase) -> None:
+    assert parent._tracking_tree_lock is other._tracking_tree_lock
+    assert other._tracking_uuid not in parent._tracking_child_tracked_items
+
+
+def test_rejected_list_extend_keeps_the_premerge() -> None:
+    lst = _RejectTrackedList()
+    other = TrackedDict()
+    assert lst._tracking_tree_lock is not other._tracking_tree_lock
+    with pytest.raises(TypeError, match="tracked rejected"):
+        lst.extend([other])
+    _assert_merged_not_child(lst, other)
+
+
+def test_rejected_dict_update_mapping_keeps_the_premerge() -> None:
+    d = _RejectTrackedDict()
+    other = TrackedDict()
+    with pytest.raises(TypeError, match="tracked rejected"):
+        d.update({"k": other})
+    _assert_merged_not_child(d, other)
+
+
+def test_rejected_dict_update_kwargs_keeps_the_premerge() -> None:
+    d = _RejectTrackedDict()
+    other = TrackedDict()
+    with pytest.raises(TypeError, match="tracked rejected"):
+        d.update(k=other)
+    _assert_merged_not_child(d, other)
+
+
+def test_update_kwargs_list_merges_a_tracked_item_without_linking() -> None:
+    d = TrackedDict()
+    other = TrackedDict()
+    d.update(k=[other])
+    _assert_merged_not_child(d, other)
+
+
+def test_update_mapping_list_without_auto_convert_does_not_merge() -> None:
+    d = TrackedDict()
+    other = TrackedDict()
+    d.update({"k": [other]})
+    assert d._tracking_tree_lock is not other._tracking_tree_lock
+
+
+def test_extend_nested_list_without_auto_convert_does_not_merge() -> None:
+    lst = TrackedList()
+    other = TrackedDict()
+    lst.extend([[other]])
+    assert lst._tracking_tree_lock is not other._tracking_tree_lock
+
+
+def test_nested_plain_mapping_with_auto_convert_merges_inner_tracked_item() -> None:
+    d = TrackedDict(tracking_auto_convert=True)
+    other = TrackedDict()
+    d["k"] = {"deep": other}
+    assert d._tracking_tree_lock is other._tracking_tree_lock
+
+
+def test_cyclic_plain_data_is_stored_without_error() -> None:
+    from collections import OrderedDict
+
+    d = TrackedDict(tracking_auto_convert=True)
+    od: OrderedDict[str, Any] = OrderedDict()
+    od["self"] = od
+    d["k"] = od
+    assert "k" in d
+
+    lst = TrackedList(tracking_auto_convert=True)
+    inner: list[Any] = []
+    t = (inner,)
+    inner.append(t)
+    lst.append(t)
+    assert len(lst) == 1
+
+
+def test_cyclic_plain_data_with_tracked_item_merges_once() -> None:
+    d = TrackedDict(tracking_auto_convert=True)
+    other = TrackedDict()
+    inner: list[Any] = [other]
+    t = (inner,)
+    inner.append(t)
+    d.update(k=t)
+    assert d._tracking_tree_lock is other._tracking_tree_lock
+
+
+# ---- lock-swap harness -------------------------------------------------------
+
+
+class _SwapLock:
+    """Wrap an ``RLock`` and run a one-shot callback right after a chosen acquire.
+
+    ``when="first"`` fires after the first acquire; ``when="owned"`` fires after the first
+    acquire made while the calling thread already holds the lock.
+    """
+
+    def __init__(self, callback: Callable[[], None], when: str = "first") -> None:
+        self._lock = threading.RLock()
+        self._callback: Callable[[], None] | None = callback
+        self._when = when
+
+    def acquire(self, *args: Any, **kwargs: Any) -> bool:  # noqa: ANN401  # stand-in for threading.Lock.acquire, which takes any args
+        owned = bool(self._lock._is_owned())  # type: ignore[attr-defined]
+        got = self._lock.acquire(*args, **kwargs)
+        if self._callback is not None and (self._when == "first" or owned):
+            callback, self._callback = self._callback, None
+            callback()
+        return got
+
+    def release(self) -> None:
+        self._lock.release()
+
+    def _is_owned(self) -> bool:
+        return bool(self._lock._is_owned())  # type: ignore[attr-defined]
+
+    def __enter__(self) -> bool:
+        return self.acquire()
+
+    def __exit__(self, *exc: object) -> None:
+        self.release()
+
+
+def _set_lock(node: TrackBase, lock: Any) -> None:  # noqa: ANN401  # any lock-like object
+    node.__dict__["_tracking_tree_lock"] = lock
+
+
+def _install_lock(root: TrackBase, lock: Any) -> None:  # noqa: ANN401  # any lock-like object
+    for node in _nodes(root):
+        _set_lock(node, lock)
+
+
+def test_same_lock_link_retries_when_the_child_lock_moves() -> None:
+    root = TrackedDict({"p": {}, "c": {}}, tracking_auto_convert=True)
+    parent = root["p"]
+    child = root["c"]
+    swap = _SwapLock(lambda: _set_lock(child, threading.RLock()), when="owned")
+    _install_lock(root, swap)
+    parent["c"] = child
+    assert parent._tracking_tree_lock is child._tracking_tree_lock
+    assert child._tracking_uuid in parent._tracking_child_tracked_items
+
+
+def test_same_lock_link_retries_when_the_parent_lock_moves() -> None:
+    root = TrackedDict({"p": {}, "c": {}}, tracking_auto_convert=True)
+    parent = root["p"]
+    child = root["c"]
+    swap = _SwapLock(lambda: _set_lock(parent, threading.RLock()), when="owned")
+    _install_lock(root, swap)
+    parent["c"] = child
+    assert parent._tracking_tree_lock is child._tracking_tree_lock
+    assert child._tracking_uuid in parent._tracking_child_tracked_items
+
+
+def test_two_lock_link_retries_when_the_parent_lock_moves() -> None:
+    parent = TrackedDict()
+    fresh = threading.RLock()
+    _set_lock(parent, _SwapLock(lambda: _set_lock(parent, fresh)))
+    child = TrackedDict(tracking_parent=parent, tracking_location="k")
+    assert parent._tracking_tree_lock is child._tracking_tree_lock
+    assert child._tracking_uuid in parent._tracking_child_tracked_items
+
+
+def test_two_lock_link_retries_when_the_child_lock_moves() -> None:
+    parent = TrackedDict()
+    child = TrackedDict()
+    fresh = threading.RLock()
+    _set_lock(child, _SwapLock(lambda: _set_lock(child, fresh)))
+    parent["k"] = child
+    assert parent._tracking_tree_lock is child._tracking_tree_lock
+    assert child._tracking_uuid in parent._tracking_child_tracked_items
+
+
+class _GuardedDict(TrackedDict):
+    """Record whether a lock rewrite happens while the old and new locks are held."""
+
+    def __setattr__(self, name: str, value: object) -> None:
+        old = self.__dict__.get(name)
+        rewrites = self.__dict__.get("_rewrites")
+        if name == "_tracking_tree_lock" and rewrites is not None and old is not value:
+            rewrites.append((_lock_owned(old), _lock_owned(value)))
+        super().__setattr__(name, value)
+
+
+def test_premerge_rewrites_locks_only_while_holding_both() -> None:
+    d = TrackedDict()
+    other = _GuardedDict()
+    other.__dict__["_rewrites"] = []
+    d["x"] = other
+    assert other.__dict__["_rewrites"]
+    assert all(rewrite == (True, True) for rewrite in other.__dict__["_rewrites"])
+    assert d._tracking_tree_lock is other._tracking_tree_lock
+
+
+def test_premerge_retries_when_a_foreign_lock_moves() -> None:
+    d = TrackedDict()
+    other = _GuardedDict()
+    other.__dict__["_rewrites"] = []
+    zlock = threading.RLock()
+    _set_lock(other, _SwapLock(lambda: _set_lock(other, zlock)))
+    d["x"] = other
+    assert other.__dict__["_rewrites"]
+    assert all(rewrite == (True, True) for rewrite in other.__dict__["_rewrites"])
+    assert d._tracking_tree_lock is other._tracking_tree_lock

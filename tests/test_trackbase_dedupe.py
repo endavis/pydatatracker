@@ -103,6 +103,7 @@ def test_rehoming_across_parent_and_child_types(parent_kind: str, child_kind: st
 
     entry = parent.tracking_changes()[-1]
     assert entry.tracked_item_uuid == parent._tracking_uuid
+    assert entry.extra["type"] == _CHILD_TREE[child_kind][0]
     assert entry.extra["location"] == _LOCATIONS[(parent_kind, child_kind)]
     assert entry.tree == [
         {
@@ -257,3 +258,21 @@ def test_duplicated_methods_live_only_on_trackbase() -> None:
     assert "_tracking_known_uuids_tree" not in TrackedDict.__dict__
     assert "_tracking_known_uuids_tree" not in TrackedList.__dict__
     assert not hasattr(_trackbase, "_load_trackable_classes")
+
+
+def test_uuid_tree_three_level_chain_indents_under_the_last_child() -> None:
+    root = TrackedDict({"a": {"b": {}}}, tracking_auto_convert=True)
+    a = root["a"]
+    b = a["b"]
+    assert root._tracking_known_uuids_tree() == [
+        f"TrackedDict:{root._tracking_uuid}",
+        f"     |-> Location: ['a'] Item: TrackedDict:{a._tracking_uuid}",
+        f"         |-> Location: ['b'] Item: TrackedDict:{b._tracking_uuid}",
+    ]
+
+
+def test_record_change_returns_false_when_history_is_capped_at_zero() -> None:
+    from pydatatracker.utils.changelog import ChangeLogEntry
+
+    tracked = TrackedList(tracking_max_changes=0)
+    assert tracked._tracking_record_change(ChangeLogEntry("x")) is False
