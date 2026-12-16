@@ -543,15 +543,15 @@ class TrackedAttr(TrackBase):
 
         """
         if attribute_name not in monitored:
-            if attribute_name in self._tracking_declared_fields:
-                if self._tracking_locked:
-                    raise RuntimeError(
-                        f"{self.__class__.__name__}.{attribute_name} is locked and "
-                        "cannot be modified."
-                    )
-                self._tracking_start_declared_field(attribute_name, value)
-                return
-            object.__setattr__(self, attribute_name, value)
+            # ``__setattr__`` routes only monitored or declared names here, and the
+            # monitored list is only ever appended to, so a name that is not monitored
+            # is a declared field being assigned for the first time. If monitored names
+            # can ever be removed, this case needs its own handling again.
+            if self._tracking_locked:
+                raise RuntimeError(
+                    f"{self.__class__.__name__}.{attribute_name} is locked and cannot be modified."
+                )
+            self._tracking_start_declared_field(attribute_name, value)
             return
 
         if self._tracking_is_locked_attribute(attribute_name) or self._tracking_locked:
