@@ -103,7 +103,8 @@ class _TreeLockHold:
 
     def __init__(self, node: Any) -> None:
         self._node = node
-        self._lock: Any = None
+        # Equivalent mutants (#180): __enter__ always sets _lock before __exit__ can read it.
+        self._lock: Any = None  # pragma: no mutate
 
     def __enter__(self) -> None:
         self._lock = _acquire_node_lock(self._node)
@@ -247,7 +248,9 @@ def _run_tracked(self: Any, method: Callable[..., Any], args: Any, kwargs: Any) 
     ``_tracking_create_change_locked`` because the lock is already held.
     """
     # reset the tracking context
-    data_pre_change = None
+    # Equivalent mutants (#180): Read only under the snapshot condition that first overwrites it
+    # with repr(self).
+    data_pre_change = None  # pragma: no mutate
     if self._tracking_capture_snapshots and self._tracking_is_trackable(self) in [
         "TrackedDict",
         "TrackedList",
@@ -269,7 +272,9 @@ def _run_tracked(self: Any, method: Callable[..., Any], args: Any, kwargs: Any) 
             for olditem in self._tracking_context["removed_items"]:
                 if not self._tracking_is_trackable(olditem) or id(olditem) in handled:
                     continue
-                handled.add(id(olditem))
+                # Equivalent mutants (#180): A repeat visit is idempotent, so a set that skips none
+                # only adds work.
+                handled.add(id(olditem))  # pragma: no mutate
                 if present is None:
                     present = self._tracking_present_child_locations()
                 uuid = olditem._tracking_uuid
@@ -330,7 +335,11 @@ class _ObserverRef:
 
     def __init__(self, observer: Callable[..., Any], weak: bool = False) -> None:
         self._strong: Callable[..., Any] | None = None
+        # Equivalent mutants (#180): _weak is read only when _strong is None, and every path sets
+        # one of them.
+        # pragma: no mutate start
         self._weak: weakref.ref[Any] | weakref.WeakMethod[Any] | _BuiltinMethodRef | None = None
+        # pragma: no mutate end
         if not weak:
             self._strong = observer
             return
@@ -426,14 +435,20 @@ class TrackBase:
         self,
         *,
         tracking_name: str | None = None,
-        tracking_auto_convert: bool = False,
+        # Equivalent mutants (#180): Default unused: every subclass passes it, and TrackBase is not
+        # public.
+        tracking_auto_convert: bool = False,  # pragma: no mutate
         tracking_parent: "TrackBase | None" = None,
-        tracking_location: str | None = "",
+        # Equivalent mutants (#180): Default unused: every subclass passes it, and TrackBase is not
+        # public.
+        tracking_location: str | None = "",  # pragma: no mutate
         tracking_capture_snapshots: bool | None = None,
         tracking_capture_stack: bool | None = None,
         tracking_record_init: bool | None = None,
         tracking_max_changes: int | None = None,
-        tracking_delimiter: str = "+",
+        # Equivalent mutants (#180): Default unused: every subclass passes it, and TrackBase is not
+        # public.
+        tracking_delimiter: str = "+",  # pragma: no mutate
     ) -> None:
         """Initialize a new instance of the TrackBase class.
 
@@ -523,7 +538,8 @@ class TrackBase:
         self._tracking_tree_lock: threading.RLock = threading.RLock()
         self._tracking_uuid = _new_id()
         self._tracking_observers: dict[int, list[_ObserverRef]] = {}
-        self._tracking_context: dict[str, Any] = {}
+        # Equivalent mutants (#180): Rebound to {} by _run_tracked before any read or write.
+        self._tracking_context: dict[str, Any] = {}  # pragma: no mutate
         self._tracking_change_uuids: set[str] = set()
         self._tracking_created = datetime.datetime.now(datetime.UTC)
         self._tracking_child_tracked_items: dict[str, Any] = {}
@@ -535,7 +551,8 @@ class TrackBase:
             [] if max_changes is None else deque(maxlen=max_changes)
         )
 
-    def _tracking_convert_value(self, value: Any, location: Any = "") -> Any:
+    # Equivalent mutants (#180): Default unused: every call site in src/ passes location.
+    def _tracking_convert_value(self, value: Any, location: Any = "") -> Any:  # pragma: no mutate
         """Convert a value to a trackable type if automatic conversion is enabled.
 
         This method checks if automatic conversion is enabled for the instance and,
@@ -561,7 +578,8 @@ class TrackBase:
             )
         return value
 
-    def _tracking_convert_item(self, value: Any, location: Any = "") -> Any:
+    # Equivalent mutants (#180): Default unused: every call site in src/ passes location.
+    def _tracking_convert_item(self, value: Any, location: Any = "") -> Any:  # pragma: no mutate
         """Convert a value being stored in this container (override hook).
 
         ``TrackedList`` and ``TrackedDict`` call this for every value they store:
@@ -585,7 +603,8 @@ class TrackBase:
         """
         return self._tracking_convert_value(value, location)
 
-    def _tracking_store_item(self, value: Any, location: Any = "") -> Any:
+    # Equivalent mutants (#180): Default unused: every call site in src/ passes location.
+    def _tracking_store_item(self, value: Any, location: Any = "") -> Any:  # pragma: no mutate
         """Run the conversion hook and link the trackable result as a child.
 
         Any trackable result (``TrackedDict``, ``TrackedList``, ``TrackedAttr``) that
@@ -637,7 +656,9 @@ class TrackBase:
                 return True
             if id(node) in visited:
                 continue
-            visited.add(id(node))
+            # Equivalent mutants (#180): The child graph is acyclic, so dropping the visited set
+            # only adds work.
+            visited.add(id(node))  # pragma: no mutate
             stack.extend(entry["item"] for entry in node._tracking_child_tracked_items.values())
         return False
 
@@ -825,7 +846,9 @@ class TrackBase:
             node = stack.pop()
             if id(node) in visited or node._tracking_tree_lock is not loser:
                 continue
-            visited.add(id(node))
+            # Equivalent mutants (#180): Rewritten nodes fail the `is not loser` check, which
+            # already skips them.
+            visited.add(id(node))  # pragma: no mutate
             node._tracking_tree_lock = winner
             stack.extend(entry["item"] for entry in node._tracking_child_tracked_items.values())
             stack.extend(node._tracking_live_parents())
@@ -1522,9 +1545,11 @@ class TrackBase:
     def _tracking_convert_to_trackable(
         self,
         obj: Any,
-        tracking_auto_convert: bool = False,
+        # Equivalent mutants (#180): Default unused: the only caller passes every argument.
+        tracking_auto_convert: bool = False,  # pragma: no mutate
         tracking_parent: "TrackBase | None" = None,
-        tracking_location: str | None = "",
+        # Equivalent mutants (#180): Default unused: the only caller passes every argument.
+        tracking_location: str | None = "",  # pragma: no mutate
     ) -> Any:
         """Convert an object to a trackable type if necessary.
 
