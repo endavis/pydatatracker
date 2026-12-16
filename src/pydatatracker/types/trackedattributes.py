@@ -185,7 +185,8 @@ class TrackedAttr(TrackBase):
 
         """
         if not hasattr(self, "_tracking_attributes_to_monitor"):
-            return False
+            # Equivalent mutants (#180): Reached only before __init__; every caller runs after it.
+            return False  # pragma: no mutate
         return attribute_name in self._tracking_attributes_to_monitor
 
     def _tracking_is_locked_attribute(self, attribute_name: str) -> bool:
@@ -203,7 +204,8 @@ class TrackedAttr(TrackBase):
 
         """
         if not hasattr(self, "_tracking_locked_attributes"):
-            return False
+            # Equivalent mutants (#180): Reached only before __init__; every caller runs after it.
+            return False  # pragma: no mutate
         return attribute_name in self._tracking_locked_attributes
 
     def _tracking_present_child_locations(self) -> dict[str, Any]:
@@ -409,7 +411,8 @@ class TrackedAttr(TrackBase):
             attribute_name
         )
 
-    def _tracking_unlock_attribute(self, attribute_name: str = "") -> None:
+    # Equivalent mutants (#180): Default unused: every caller passes an explicit name.
+    def _tracking_unlock_attribute(self, attribute_name: str = "") -> None:  # pragma: no mutate
         """Unlock a specified attribute to allow modifications.
 
         This method removes the given attribute name from the list of locked
@@ -650,5 +653,7 @@ class TrackedAttr(TrackBase):
             try:
                 value = getattr(self, attribute_name)
             except AttributeError:
-                value = _TREE_MISSING
+                # Equivalent mutants (#180): The only consumer skips non-trackable values, and None
+                # is non-trackable too.
+                value = _TREE_MISSING  # pragma: no mutate
             yield attribute_name, value, not left
