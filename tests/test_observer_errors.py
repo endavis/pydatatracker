@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from pydatatracker import TrackedAttr, TrackedDict, TrackedList
+from pydatatracker import TrackedAttr, TrackedDict, TrackedList, observers
 from pydatatracker.observers import async_queue_observer
 from pydatatracker.utils.changelog import ChangeLogEntry
 
@@ -223,3 +223,43 @@ def test_async_queue_observer_sync_queue_unchanged() -> None:
     d.tracking_add_observer(async_queue_observer(q))
     d["a"] = 1
     assert q.qsize() == 1
+
+
+_NO_LOOP_MESSAGE = (
+    "async_queue_observer needs a running event loop to enqueue onto an async queue; "
+    "mutate the tracked object from inside the loop"
+)
+
+
+def test_async_queue_observer_no_loop_message() -> None:
+    obs = async_queue_observer(asyncio.Queue())
+    with pytest.raises(RuntimeError) as info:
+        obs(ChangeLogEntry("u", action="add"))
+    assert str(info.value) == _NO_LOOP_MESSAGE
+
+
+def test_async_queue_observer_tracks_and_discards_task() -> None:
+    async def scenario() -> None:
+        q: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+        entry = ChangeLogEntry("u", action="add")
+        obs = async_queue_observer(q)
+        before = set(observers._background_tasks)
+        obs(entry)
+        new = observers._background_tasks - before
+        assert len(new) == 1
+        (task,) = new
+        assert isinstance(task, asyncio.Task)
+        assert None not in observers._background_tasks
+        await task
+        await asyncio.sleep(0)
+        assert task not in observers._background_tasks
+        assert await q.get() == entry.to_dict()
+
+    asyncio.run(scenario())
+
+
+def test_async_queue_observer_sync_queue_payload() -> None:
+    q: queue.Queue[dict[str, Any]] = queue.Queue()
+    entry = ChangeLogEntry("u", action="add")
+    async_queue_observer(q)(entry)
+    assert q.get_nowait() == entry.to_dict()
