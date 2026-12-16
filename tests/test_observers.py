@@ -2,11 +2,13 @@ import gc
 import sys
 import types
 import weakref
+from collections import deque
 
 import pytest
 
 from pydatatracker import TrackedDict
 from pydatatracker.observers import MetricsObserver, telemetry_observer
+from pydatatracker.types._trackbase import _BuiltinMethodRef, _ObserverRef
 from pydatatracker.utils.changelog import ChangeLogEntry
 
 
@@ -194,10 +196,16 @@ def test_remove_bound_method_and_no_duplicates(weak: bool) -> None:
     assert rec.calls == first * 2
 
 
-def test_unweakrefable_callable_falls_back_to_strong() -> None:
-    tracked = TrackedDict()
-    tracked.tracking_add_observer(print, weak=True)
-    tracked.tracking_remove_observer(print)
+def test_weak_builtin_method_of_unweakrefable_owner_falls_back_to_strong() -> None:
+    items: list[object] = []
+    tracked = TrackedDict(tracking_record_init=False)
+    tracked.tracking_add_observer(items.append, weak=True)
+    gc.collect()
+    tracked["a"] = 1
+    assert len(items) == 1
+    tracked.tracking_remove_observer(items.append)
+    tracked["b"] = 2
+    assert len(items) == 1
 
 
 # --- registry and reference semantics (#167) ---
@@ -293,3 +301,68 @@ def test_collected_weak_observer_does_not_stop_a_live_one() -> None:
     gc.collect()
     tracked["a"] = 1
     assert live.calls == 1
+
+
+# --- builtin bound-method observers (#172) ---
+
+
+@pytest.mark.parametrize("factory", [set, deque])
+def test_weak_builtin_method_of_weakrefable_owner_is_called(factory: type) -> None:
+    owner = factory()
+    method = owner.add if isinstance(owner, set) else owner.append
+    tracked = TrackedDict(tracking_record_init=False)
+    tracked.tracking_add_observer(method, weak=True)
+    del method
+    gc.collect()
+    tracked["a"] = 1
+    assert len(owner) == 1
+
+
+def test_weak_builtin_method_is_dropped_when_owner_is_collected() -> None:
+    tracked = TrackedDict(tracking_record_init=False)
+    s: set[object] = set()
+    ref = weakref.ref(s)
+    tracked.tracking_add_observer(s.add, weak=True)
+    del s
+    gc.collect()
+    assert ref() is None
+    tracked["a"] = 1
+    assert tracked._tracking_observers[50] == []
+
+
+def test_weak_builtin_method_can_be_removed() -> None:
+    tracked = TrackedDict(tracking_record_init=False)
+    s: set[object] = set()
+    tracked.tracking_add_observer(s.add, weak=True)
+    tracked.tracking_remove_observer(s.add)
+    tracked["a"] = 1
+    assert len(s) == 0
+
+
+def test_weak_builtin_method_shadowed_by_instance_attribute_is_held_strongly() -> None:
+    class _Set(set):
+        pass
+
+    s = _Set()
+    method = s.add
+    s.add = lambda e: None  # type: ignore[method-assign]
+    tracked = TrackedDict(tracking_record_init=False)
+    tracked.tracking_add_observer(method, weak=True)
+    tracked["a"] = 1
+    assert len(s) == 1
+
+
+def test_builtin_method_ref_rejects_a_name_that_does_not_resolve() -> None:
+    class _Fake:
+        __name__ = "missing"
+
+    fake = _Fake()
+    fake.__self__ = _Fake()  # type: ignore[attr-defined]
+    with pytest.raises(TypeError, match="'missing' does not resolve back to the method"):
+        _BuiltinMethodRef(fake)
+
+
+def test_observer_ref_defaults_to_a_strong_reference() -> None:
+    ref = _ObserverRef(lambda entry: None)
+    gc.collect()
+    assert ref.alive()

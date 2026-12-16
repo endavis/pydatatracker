@@ -47,6 +47,7 @@ import datetime
 import itertools
 import logging
 import threading
+import types
 import weakref
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Mapping
@@ -292,22 +293,56 @@ def _run_tracked(self: Any, method: Callable[..., Any], args: Any, kwargs: Any) 
     return result
 
 
+class _BuiltinMethodRef:
+    """Weak reference to a builtin bound method, held as its owner plus method name.
+
+    A builtin bound method such as ``items.append`` is a temporary created by the
+    attribute access, so ``weakref.ref`` on it dies at once. The owner is held weakly
+    and the method is looked up by name at call time. Rebinding ``owner.<name>`` after
+    registration (an instance attribute shadowing a C method on a builtin subclass)
+    changes what a call resolves to; that is accepted.
+    """
+
+    def __init__(self, method: Any) -> None:
+        """Hold ``method`` by a weak reference to its owner and its name.
+
+        Raises:
+            TypeError: If the owner cannot be weakly referenced, or the name does not
+                resolve back to ``method``.
+        """
+        owner = method.__self__
+        self._owner: weakref.ref[Any] = weakref.ref(owner)
+        self._name: str = method.__name__
+        if getattr(owner, self._name, None) != method:
+            raise TypeError(f"{self._name!r} does not resolve back to the method")
+
+    def __call__(self) -> Callable[..., Any] | None:
+        """Return the bound method, or None once its owner has been collected."""
+        owner = self._owner()
+        if owner is None:
+            return None
+        method: Callable[..., Any] = getattr(owner, self._name)
+        return method
+
+
 class _ObserverRef:
     """Holds an observer weakly (or strongly) and resolves it on demand."""
 
     def __init__(self, observer: Callable[..., Any], weak: bool = False) -> None:
         self._strong: Callable[..., Any] | None = None
-        self._weak: weakref.ref[Any] | weakref.WeakMethod[Any] | None = None
+        self._weak: weakref.ref[Any] | weakref.WeakMethod[Any] | _BuiltinMethodRef | None = None
         if not weak:
             self._strong = observer
             return
         try:
             if hasattr(observer, "__self__") and hasattr(observer, "__func__"):
                 self._weak = weakref.WeakMethod(observer)
+            elif isinstance(observer, (types.BuiltinMethodType, types.MethodWrapperType)):
+                self._weak = _BuiltinMethodRef(observer)
             else:
                 self._weak = weakref.ref(observer)
         except TypeError:
-            # Not weakly referenceable (builtins, some callables): hold strongly.
+            # Not weakly referenceable (some callables, or an owner that is not): hold strongly.
             self._strong = observer
 
     def get(self) -> Callable[..., Any] | None:
@@ -1072,10 +1107,12 @@ class TrackBase:
         values notified first.
 
         By default the observer is held by a strong reference. With ``weak=True`` it is
-        held by ``weakref.WeakMethod`` (bound methods) or ``weakref.ref`` (other
-        callables), so registering it does not keep it alive; once collected it is
-        dropped silently during notification. Callables that cannot be weakly
-        referenced fall back to a strong reference. A weakly registered temporary
+        held by ``weakref.WeakMethod`` (bound methods), by a weak reference to its owner
+        plus the method name (bound methods of builtin types, such as ``items.append``),
+        or by ``weakref.ref`` (other callables), so registering it does not keep it
+        alive; once collected it is dropped silently during notification. A callable or
+        builtin method owner that cannot be weakly referenced (for example a ``list``)
+        falls back to a strong reference. A weakly registered temporary
         lambda with no other reference is dropped. The parent-to-child link between
         tracked objects is registered weakly so parents and children do not form a
         reference cycle.
