@@ -1,6 +1,7 @@
 """Constructor option parity across the tracked containers (#69)."""
 
 import datetime
+import re
 from typing import Any
 
 import pytest
@@ -132,3 +133,42 @@ def test_trackedattr_does_not_convert_by_default() -> None:
     attr.tracking_add_attribute_to_monitor("d")
     attr.d = {"k": 1}
     assert type(attr.d) is dict
+
+
+@pytest.mark.parametrize("cls", TYPES, ids=IDS)
+def test_default_location_is_empty_string(cls: type[TrackBase]) -> None:
+    parent = TrackedDict()
+    child = cls(tracking_parent=parent)
+    assert parent._tracking_child_tracked_items[child._tracking_uuid]["location"] == ""
+
+
+@pytest.mark.parametrize("cls", TYPES, ids=IDS)
+def test_explicit_location_passes_through(cls: type[TrackBase]) -> None:
+    parent = TrackedDict()
+    child = cls(tracking_parent=parent, tracking_location="slot")
+    assert parent._tracking_child_tracked_items[child._tracking_uuid]["location"] == "slot"
+
+
+def test_trackeddict_reserved_key_message_is_exact() -> None:
+    msg = (
+        "TrackedDict got unexpected tracking option(s) ['tracking_foo']. "
+        'Keyword keys starting with "tracking_" are reserved for options; '
+        'pass such data as a mapping instead, e.g. TrackedDict({"tracking_x": 1}).'
+    )
+    with pytest.raises(TypeError, match=rf"^{re.escape(msg)}$"):
+        TrackedDict(tracking_foo=1)
+
+
+def test_subclass_without_fields_records_init() -> None:
+    class Plain(TrackedAttr):
+        pass
+
+    assert [e.extra["action"] for e in Plain().tracking_changes()] == ["init"]
+
+
+def test_declared_class_with_record_init_true_keeps_it() -> None:
+    class Recorded(TrackedAttr):
+        _tracking_fields = ("a",)
+        _tracking_record_init = True
+
+    assert [e.extra["action"] for e in Recorded().tracking_changes()] == ["init"]

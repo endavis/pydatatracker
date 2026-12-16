@@ -529,3 +529,14 @@ def test_replacing_subclass_value_is_recorded() -> None:
     tracked["k"] = OrderedDict(a=1)
     assert len(tracked.tracking_changes()) == before + 1
     assert type(tracked["k"]) is OrderedDict
+
+
+def test_tracked_dict_shared_child_relocates_to_first_remaining_key() -> None:
+    child = TrackedDict({"s": 1})
+    tracked = TrackedDict({"a": child, "b": child, "c": child})
+
+    tracked["a"] = 5
+
+    assert tracked._tracking_child_tracked_items[child._tracking_uuid]["location"] == "b"
+    child["s"] = 2
+    assert _latest_change(tracked).extra["location"] == "b:s"

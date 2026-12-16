@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import deque
 from typing import Any, ClassVar
 
@@ -900,3 +901,184 @@ def test_attr_custom_boolean_equality_still_avoids_an_update() -> None:
 
     assert len(obj.tracking_changes()) == before
     assert obj.value is new
+
+
+# --- Mutation-hardening tests (#170) ---
+
+
+def _monitored_attr(*names: str) -> TrackedAttr:
+    obj = TrackedAttr()
+    for name in names:
+        obj.tracking_add_attribute_to_monitor(name)
+    return obj
+
+
+def test_attr_shared_child_relocates_to_first_remaining_attribute() -> None:
+    child = TrackedDict({"s": 1})
+    obj: Any = _monitored_attr("a", "b", "c")
+    for name in "abc":
+        setattr(obj, name, child)
+
+    obj.a = 5
+
+    assert obj._tracking_child_tracked_items[child._tracking_uuid]["location"] == "b"
+    child["s"] = 2
+    assert _latest_change(obj).extra["location"] == "b:s"
+
+
+def test_attr_update_entry_fields_are_exact() -> None:
+    holder = Holder()
+
+    holder.other = 7
+
+    assert _latest_change(holder).extra == {
+        "action": "update",
+        "method": "__setattr__",
+        "location": "other",
+        "value": "7",
+        "attribute_locked": "False",
+        "data_pre_change": "0",
+        "data_post_change": "7",
+        "locked": "False",
+        "type": "TrackedAttr",
+    }
+
+
+def test_attr_start_monitoring_entry_fields_are_exact() -> None:
+    obj = TrackedAttr()
+    obj.n = 5
+
+    obj.tracking_add_attribute_to_monitor("n")
+
+    assert _latest_change(obj).extra == {
+        "action": "start monitoring",
+        "location": "n",
+        "value": "5",
+        "locked": "False",
+        "type": "TrackedAttr",
+    }
+
+
+def test_attr_monitoring_existing_tracked_child_links_under_attribute_name() -> None:
+    obj: Any = TrackedAttr()
+    obj.child = TrackedDict({"s": 1})
+    obj.tracking_add_attribute_to_monitor("child")
+
+    obj.child["s"] = 2
+
+    assert _latest_change(obj).extra["location"] == "child:s"
+
+
+def test_attr_declared_field_with_class_default_is_monitored_at_init() -> None:
+    class WithDefault(TrackedAttr):
+        _tracking_fields = ("x",)
+        x = 5
+
+    obj = WithDefault()
+    assert obj.tracking_get_original_value("x") == 5
+
+    obj.x = 6
+
+    assert _actions(obj) == ["update"]
+    assert _latest_change(obj).extra["location"] == "x"
+
+
+def test_first_assignment_of_declared_field_while_locked_message_is_exact() -> None:
+    obj = DeclaredChild()
+    obj.lock()
+
+    msg = "DeclaredChild.e is locked and cannot be modified."
+    with pytest.raises(RuntimeError, match=rf"^{re.escape(msg)}$"):
+        obj.e = 1
+
+
+def test_attr_pending_name_set_deleted_and_set_again_records_one_start() -> None:
+    obj: Any = TrackedAttr()
+    obj.tracking_add_attribute_to_monitor("a")
+    obj.a = 1
+    del obj.a
+    obj.a = 2
+
+    assert _actions(obj) == ["init", "start monitoring"]
+
+
+def test_attr_self_assignment_keeps_stored_child_location() -> None:
+    child = TrackedDict({"s": 1})
+    obj: Any = _monitored_attr("a", "b")
+    obj.b = child
+    obj.a = child
+    obj.b = child
+
+    assert obj._tracking_child_tracked_items[child._tracking_uuid]["location"] == "b"
+    child["s"] = 2
+    assert _latest_change(obj).extra["location"] == "b:s"
+
+
+def test_attr_delete_before_super_init_is_allowed() -> None:
+    class EarlyDelete(TrackedAttr):
+        def __init__(self) -> None:
+            self.tmp = 1
+            del self.tmp
+            super().__init__()
+
+    obj = EarlyDelete()
+
+    assert not hasattr(obj, "tmp")
+
+
+def test_attr_whole_object_lock_keeps_child_locked_after_attribute_unlock() -> None:
+    obj: Any = _monitored_attr("a")
+    obj.a = TrackedDict({"s": 1})
+    obj.lock()
+    obj.unlock("a")
+
+    assert obj.a._tracking_locked is True
+    msg = "TrackedDict is locked and cannot be modified."
+    with pytest.raises(RuntimeError, match=rf"^{re.escape(msg)}$"):
+        obj.a["s"] = 2
+
+
+def test_attr_unlocking_attribute_unlocks_its_child() -> None:
+    obj: Any = _monitored_attr("a")
+    obj.a = TrackedDict({"s": 1})
+    obj.lock("a")
+    obj.unlock("a")
+
+    assert obj.a._tracking_locked is False
+    obj.a["s"] = 2
+    assert obj.a["s"] == 2
+
+
+def test_attr_nested_in_container_uuid_tree() -> None:
+    inner: Any = _monitored_attr("x")
+    inner.x = TrackedDict()
+    outer = TrackedDict({"p": inner})
+
+    assert outer._tracking_known_uuids_tree() == [
+        f"TrackedDict:{outer._tracking_uuid}",
+        f"{' ' * 4} |-> Location: ['p'] Item: TrackedAttr:{inner._tracking_uuid}",
+        f"{' ' * 8} |-> Location: x Item: TrackedDict:{inner.x._tracking_uuid}",
+    ]
+
+
+def test_attr_uuid_tree_draws_bars_for_non_last_attribute() -> None:
+    grandchild = TrackedDict()
+    obj: Any = _monitored_attr("x", "y")
+    obj.x = TrackedDict({"k": grandchild})
+    obj.y = TrackedDict()
+
+    assert obj._tracking_known_uuids_tree() == [
+        f"TrackedAttr:{obj._tracking_uuid}",
+        f"{' ' * 4} |-> Location: x Item: TrackedDict:{obj.x._tracking_uuid}",
+        f"{' ' * 4} |   |-> Location: ['k'] Item: TrackedDict:{grandchild._tracking_uuid}",
+        f"{' ' * 4} |-> Location: y Item: TrackedDict:{obj.y._tracking_uuid}",
+    ]
+
+
+def test_attr_single_attribute_subtree_at_depth() -> None:
+    inner: Any = _monitored_attr("x")
+    inner.x = TrackedDict()
+
+    assert inner._tracking_known_uuids_tree(2, {0: False, 1: False}, attribute_name="x") == [
+        f" |   |   |-> Location: x Item: TrackedDict:{inner.x._tracking_uuid}"
+    ]
