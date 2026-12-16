@@ -265,6 +265,10 @@ def test_load_accepted_missing_file_is_empty(tmp_path: Path) -> None:
 SHIPPED_ACCEPTED = Path(__file__).resolve().parents[1] / ".config" / "mutation-accepted.toml"
 
 
+@pytest.mark.skip(
+    reason="Local stopgap (#184): this project records accepted mutants; remove once "
+    "endavis/pyproject-template#1400 is fixed and synced."
+)
 def test_the_shipped_accepted_file_accepts_nothing() -> None:
     """The template ships the file with no entry, so no survivor is accepted by default."""
     assert load_accepted(SHIPPED_ACCEPTED) == []

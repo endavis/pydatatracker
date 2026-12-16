@@ -59,6 +59,9 @@ _ID_RE = re.compile(r"^[0-9a-f]{32}$")
 def test_ids_are_32_lowercase_hex() -> None:
     assert _ID_RE.match(ChangeLogEntry("item", type="update").uuid)
     assert _ID_RE.match(TrackedDict()._tracking_uuid)
+    # A 129-bit id formats as 33 chars only when its top bit is set, so one id is not enough (#184).
+    for _ in range(1_000):
+        assert _ID_RE.match(_new_id())
 
 
 def test_ids_are_zero_padded(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -7,6 +7,467 @@
 # needs a reason. See "Accepting Equivalent Mutants" in
 # docs/development/ci-cd-testing.md.
 #
+[[accepted]]
+module = "pydatatracker.observers"
+function = "x_json_file_observer"
+reason = "json.dumps defaults to ensure_ascii=True, so the text written is pure ASCII, and every locale encoding Python accepts is a superset of ASCII: the bytes are identical (#174, #176)."
+diff = '''
+-        with file_path.open("a", encoding="utf-8") as handle:
++        with file_path.open("a", encoding=None) as handle:
+'''
+
+[[accepted]]
+module = "pydatatracker.observers"
+function = "x_json_file_observer"
+reason = "json.dumps defaults to ensure_ascii=True, so the text written is pure ASCII, and every locale encoding Python accepts is a superset of ASCII: the bytes are identical (#174, #176)."
+diff = '''
+-        with file_path.open("a", encoding="utf-8") as handle:
++        with file_path.open("a", ) as handle:
+'''
+
+[[accepted]]
+module = "pydatatracker.observers"
+function = "x_json_file_observer"
+reason = "Codec lookup ignores case, so UTF-8 names the same codec as utf-8 (#174, #176)."
+diff = '''
+-        with file_path.open("a", encoding="utf-8") as handle:
++        with file_path.open("a", encoding="UTF-8") as handle:
+'''
+
+[[accepted]]
+module = "pydatatracker.exporters"
+function = "xǁJsonLinesExporterǁexport"
+reason = "json.dumps defaults to ensure_ascii=True, so the text written is pure ASCII, and every locale encoding Python accepts is a superset of ASCII: the bytes are identical (#174, #176)."
+diff = '''
+-    with self.path.open("a", encoding="utf-8") as handle:
++    with self.path.open("a", encoding=None) as handle:
+'''
+
+[[accepted]]
+module = "pydatatracker.exporters"
+function = "xǁJsonLinesExporterǁexport"
+reason = "json.dumps defaults to ensure_ascii=True, so the text written is pure ASCII, and every locale encoding Python accepts is a superset of ASCII: the bytes are identical (#174, #176)."
+diff = '''
+-    with self.path.open("a", encoding="utf-8") as handle:
++    with self.path.open("a", ) as handle:
+'''
+
+[[accepted]]
+module = "pydatatracker.exporters"
+function = "xǁJsonLinesExporterǁexport"
+reason = "Codec lookup ignores case, so UTF-8 names the same codec as utf-8 (#174, #176)."
+diff = '''
+-    with self.path.open("a", encoding="utf-8") as handle:
++    with self.path.open("a", encoding="UTF-8") as handle:
+'''
+
+[[accepted]]
+module = "pydatatracker.exporters"
+function = "xǁS3Exporterǁexport"
+reason = "Codec lookup ignores case, so UTF-8 names the same codec as utf-8 (#174, #176)."
+diff = '''
+-    body = json.dumps(change_dict).encode("utf-8")
++    body = json.dumps(change_dict).encode("UTF-8")
+'''
+
+[[accepted]]
+module = "pydatatracker.exporters"
+function = "xǁKafkaExporterǁexport"
+reason = "Codec lookup ignores case, so UTF-8 names the same codec as utf-8 (#174, #176)."
+diff = '''
+-    payload = json.dumps(change_dict).encode("utf-8")
++    payload = json.dumps(change_dict).encode("UTF-8")
+'''
+
+[[accepted]]
+module = "pydatatracker.config"
+function = "x_load_observers_from_json"
+reason = "Reading falls back to the locale encoding, which is UTF-8 wherever this runs; telling them apart needs a non-UTF-8 C locale, which a test cannot set from Python (#174)."
+diff = '''
+-    data = json.loads(Path(path).read_text(encoding="utf-8"))
++    data = json.loads(Path(path).read_text(encoding=None))
+'''
+
+[[accepted]]
+module = "pydatatracker.config"
+function = "x_load_observers_from_json"
+reason = "Codec lookup ignores case, so UTF-8 names the same codec as utf-8 (#174, #176)."
+diff = '''
+-    data = json.loads(Path(path).read_text(encoding="utf-8"))
++    data = json.loads(Path(path).read_text(encoding="UTF-8"))
+'''
+
+[[accepted]]
+module = "pydatatracker.utils.changelog"
+function = "xǁChangeLogEntryǁcopy"
+reason = "__init__ reads capture_stack only in `if capture_stack and actor is None` and never stores it; None and False are both falsy (#175)."
+diff = '''
+-    new_log = ChangeLogEntry(new_item_uuid, capture_stack=False, **extra)
++    new_log = ChangeLogEntry(new_item_uuid, capture_stack=None, **extra)
+'''
+
+[[accepted]]
+module = "pydatatracker.utils.changelog"
+function = "xǁChangeLogEntryǁformat_data"
+reason = "It differs only when name is neither an attribute nor an extra key; then ast.literal_eval(None) raises ValueError, which is caught, and the None filter returns [] as the original does (#175)."
+diff = '''
+-    data = getattr(self, name, self.extra.get(name, _MISSING))
++    data = getattr(self, name, self.extra.get(name, None))
+'''
+
+[[accepted]]
+module = "pydatatracker.utils.changelog"
+function = "xǁChangeLogEntryǁformat_data"
+reason = "The default of dict.get is already None, so this is the same as passing None, which is equivalent for the reason on that entry (#175)."
+diff = '''
+-    data = getattr(self, name, self.extra.get(name, _MISSING))
++    data = getattr(self, name, self.extra.get(name, ))
+'''
+
+[[accepted]]
+module = "pydatatracker.utils.changelog"
+function = "xǁChangeLogEntryǁformat_data"
+reason = "pprint.pformat already defaults to width=80 (#175)."
+diff = '''
+-    testdata_string = pprint.pformat(testdata, width=80).splitlines()
++    testdata_string = pprint.pformat(testdata, ).splitlines()
+'''
+
+[[accepted]]
+module = "pydatatracker.types.trackedattributes"
+function = "xǁTrackedAttrǁ_tracking_attribute_change"
+reason = "In unlock the name was just discarded, and in update a locked name raises before this point, so the original is always False; None is never in the locked set either (#176)."
+diff = '''
+-        attribute_locked=self._tracking_is_locked_attribute(attribute_name),
++        attribute_locked=self._tracking_is_locked_attribute(None),
+'''
+
+[[accepted]]
+module = "pydatatracker.types.trackedattributes"
+function = "xǁTrackedAttrǁtracking_get_original_value"
+reason = "dict.get(key) already defaults to None (#173, #176)."
+diff = '''
+-    return self._tracking_original_values.get(attribute_name, None)
++    return self._tracking_original_values.get(attribute_name, )
+'''
+
+[[accepted]]
+module = "pydatatracker.types.trackedattributes"
+function = "xǁTrackedAttrǁ_tracking_unlock_attribute"
+reason = "In unlock the name was just discarded, and in update a locked name raises before this point, so the original is always False; None is never in the locked set either (#176)."
+diff = '''
+-                attribute_locked=self._tracking_is_locked_attribute(attribute_name),
++                attribute_locked=self._tracking_is_locked_attribute(None),
+'''
+
+[[accepted]]
+module = "pydatatracker.types.trackedattributes"
+function = "xǁTrackedAttrǁ_tracking_known_uuids_tree"
+reason = "It runs only inside `if level == 0`, where level += 1 and level = 1 both give 1 (#173, #176)."
+diff = '''
+-        level += 1
++        level = 1
+'''
+
+[[accepted]]
+module = "pydatatracker.types.trackedlist"
+function = "xǁTrackedListǁ_tracking_apply_permutation"
+reason = "The only callers, sort and reverse, always pass an order with len(items) entries, so strict never fires (#176)."
+diff = '''
+-    if all(a is b for a, b in zip(items, reordered, strict=True)):
++    if all(a is b for a, b in zip(items, reordered, strict=None)):
+'''
+
+[[accepted]]
+module = "pydatatracker.types.trackedlist"
+function = "xǁTrackedListǁ_tracking_apply_permutation"
+reason = "The only callers, sort and reverse, always pass an order with len(items) entries, so strict never fires (#176)."
+diff = '''
+-    if all(a is b for a, b in zip(items, reordered, strict=True)):
++    if all(a is b for a, b in zip(items, reordered, )):
+'''
+
+[[accepted]]
+module = "pydatatracker.types.trackedlist"
+function = "xǁTrackedListǁ_tracking_apply_permutation"
+reason = "The only callers, sort and reverse, always pass an order with len(items) entries, so strict never fires (#176)."
+diff = '''
+-    if all(a is b for a, b in zip(items, reordered, strict=True)):
++    if all(a is b for a, b in zip(items, reordered, strict=False)):
+'''
+
+[[accepted]]
+module = "pydatatracker.types._trackbase"
+function = "x__run_tracked"
+reason = "handled only skips a second visit, and a repeat visit is idempotent: relocation writes the same location, and removing a child returns early once it is gone (#173)."
+diff = '''
+-                if not self._tracking_is_trackable(olditem) or id(olditem) in handled:
++                if not self._tracking_is_trackable(olditem) or id(None) in handled:
+'''
+
+[[accepted]]
+module = "pydatatracker.types._trackbase"
+function = "xǁ_ObserverRefǁget"
+reason = "It differs only when _strong and _weak are both None, which needs observer=None and breaks the Callable contract of tracking_add_observer (#173)."
+diff = '''
+-    return self._weak() if self._weak is not None else None
++    return self._weak() if (self._weak is not None) or True else None
+'''
+
+[[accepted]]
+module = "pydatatracker.types._trackbase"
+function = "xǁTrackBaseǁ__init__"
+reason = "_tracking_debug_flag is only truth-tested; None and False are both falsy (#173)."
+diff = '''
+-    self._tracking_debug_flag = False
++    self._tracking_debug_flag = None
+'''
+
+[[accepted]]
+module = "pydatatracker.types._trackbase"
+function = "xǁTrackBaseǁ__init__"
+reason = "The getattr fallback on a parent is never used: every TrackBase sets this attribute in __init__ before it can be a parent, and __setstate__ restores it. A parent without it also lacks _tracking_tree_lock, so linking raises AttributeError either way (#173)."
+diff = '''
+-            snapshots = getattr(tracking_parent, "_tracking_capture_snapshots", False)
++            snapshots = getattr(tracking_parent, "_tracking_capture_snapshots", None)
+'''
+
+[[accepted]]
+module = "pydatatracker.types._trackbase"
+function = "xǁTrackBaseǁ__init__"
+reason = "The getattr fallback on a parent is never used: every TrackBase sets this attribute in __init__ before it can be a parent, and __setstate__ restores it. A parent without it also lacks _tracking_tree_lock, so linking raises AttributeError either way (#173)."
+diff = '''
+-            snapshots = getattr(tracking_parent, "_tracking_capture_snapshots", False)
++            snapshots = getattr(tracking_parent, "_tracking_capture_snapshots", )
+'''
+
+[[accepted]]
+module = "pydatatracker.types._trackbase"
+function = "xǁTrackBaseǁ__init__"
+reason = "The getattr fallback on a parent is never used: every TrackBase sets this attribute in __init__ before it can be a parent, and __setstate__ restores it. A parent without it also lacks _tracking_tree_lock, so linking raises AttributeError either way (#173)."
+diff = '''
+-            snapshots = getattr(tracking_parent, "_tracking_capture_snapshots", False)
++            snapshots = getattr(tracking_parent, "_tracking_capture_snapshots", True)
+'''
+
+[[accepted]]
+module = "pydatatracker.types._trackbase"
+function = "xǁTrackBaseǁ__init__"
+reason = "The getattr fallback on a parent is never used: every TrackBase sets this attribute in __init__ before it can be a parent, and __setstate__ restores it. A parent without it also lacks _tracking_tree_lock, so linking raises AttributeError either way (#173)."
+diff = '''
+-            stack = getattr(tracking_parent, "_tracking_capture_stack", False)
++            stack = getattr(tracking_parent, "_tracking_capture_stack", None)
+'''
+
+[[accepted]]
+module = "pydatatracker.types._trackbase"
+function = "xǁTrackBaseǁ__init__"
+reason = "The getattr fallback on a parent is never used: every TrackBase sets this attribute in __init__ before it can be a parent, and __setstate__ restores it. A parent without it also lacks _tracking_tree_lock, so linking raises AttributeError either way (#173)."
+diff = '''
+-            stack = getattr(tracking_parent, "_tracking_capture_stack", False)
++            stack = getattr(tracking_parent, "_tracking_capture_stack", )
+'''
+
+[[accepted]]
+module = "pydatatracker.types._trackbase"
+function = "xǁTrackBaseǁ__init__"
+reason = "The getattr fallback on a parent is never used: every TrackBase sets this attribute in __init__ before it can be a parent, and __setstate__ restores it. A parent without it also lacks _tracking_tree_lock, so linking raises AttributeError either way (#173)."
+diff = '''
+-            stack = getattr(tracking_parent, "_tracking_capture_stack", False)
++            stack = getattr(tracking_parent, "_tracking_capture_stack", True)
+'''
+
+[[accepted]]
+module = "pydatatracker.types._trackbase"
+function = "xǁTrackBaseǁ__init__"
+reason = "The getattr fallback on a parent is never used: every TrackBase sets this attribute in __init__ before it can be a parent, and __setstate__ restores it. A parent without it also lacks _tracking_tree_lock, so linking raises AttributeError either way  _tracking_record_init is also a class attribute (#173)."
+diff = '''
+-            tracking_parent, "_tracking_record_init", type(self)._tracking_record_init
++            tracking_parent, "_tracking_record_init", None
+'''
+
+[[accepted]]
+module = "pydatatracker.types._trackbase"
+function = "xǁTrackBaseǁ__init__"
+reason = "The getattr fallback on a parent is never used: every TrackBase sets this attribute in __init__ before it can be a parent, and __setstate__ restores it. A parent without it also lacks _tracking_tree_lock, so linking raises AttributeError either way  _tracking_record_init is also a class attribute (#173)."
+diff = '''
+-            tracking_parent, "_tracking_record_init", type(self)._tracking_record_init
+-        )
++            tracking_parent, "_tracking_record_init", )
+'''
+
+[[accepted]]
+module = "pydatatracker.types._trackbase"
+function = "xǁTrackBaseǁ__init__"
+reason = "The getattr fallback on a parent is never used: every TrackBase sets this attribute in __init__ before it can be a parent, and __setstate__ restores it. A parent without it also lacks _tracking_tree_lock, so linking raises AttributeError either way (#173)."
+diff = '''
+-            max_changes = getattr(tracking_parent, "_tracking_max_changes", None)
++            max_changes = getattr(tracking_parent, "_tracking_max_changes", )
+'''
+
+[[accepted]]
+module = "pydatatracker.types._trackbase"
+function = "xǁTrackBaseǁ_tracking_reaches"
+reason = "The child graph is acyclic (a store that would close a cycle is stored, not linked), so a visited check that never fires only adds work (#173)."
+diff = '''
+-        if id(node) in visited:
++        if id(None) in visited:
+'''
+
+[[accepted]]
+module = "pydatatracker.types._trackbase"
+function = "xǁTrackBaseǁ_tracking_join_component"
+reason = "Every visited node was set to winner, which fails `is not loser`, so that check already skips it; linked nodes share one lock, so no unvisited node carries a third lock (#173)."
+diff = '''
+-        if id(node) in visited or node._tracking_tree_lock is not loser:
++        if id(node) in visited and node._tracking_tree_lock is not loser:
+'''
+
+[[accepted]]
+module = "pydatatracker.types._trackbase"
+function = "xǁTrackBaseǁ_tracking_join_component"
+reason = "Every visited node was set to winner, which fails `is not loser`, so that check already skips it, whatever the visited test says (#173)."
+diff = '''
+-        if id(node) in visited or node._tracking_tree_lock is not loser:
++        if id(None) in visited or node._tracking_tree_lock is not loser:
+'''
+
+[[accepted]]
+module = "pydatatracker.types._trackbase"
+function = "xǁTrackBaseǁ_tracking_live_parents"
+reason = "uuid comes from a snapshot of the dict taken under the lock, so it is present when popped (#173)."
+diff = '''
+-            self._tracking_parents.pop(uuid, None)
++            self._tracking_parents.pop(uuid, )
+'''
+
+[[accepted]]
+module = "pydatatracker.types._trackbase"
+function = "xǁTrackBaseǁ_tracking_premerge"
+reason = "Before init, check_lock -> track_changes -> _TreeLockHold raises AttributeError on _tracking_tree_lock anyway, and TrackedAttr calls premerge only after init (#173)."
+diff = '''
+-    lock = getattr(self, "_tracking_tree_lock", None)
++    lock = getattr(self, "_tracking_tree_lock", )
+'''
+
+[[accepted]]
+module = "pydatatracker.types._trackbase"
+function = "xǁTrackBaseǁ_tracking_premerge"
+reason = "others is built from foreign, so the lengths always match and strict never fires (#173)."
+diff = '''
+-                for node, seen_lock in zip(foreign, others, strict=True)
++                for node, seen_lock in zip(foreign, others, strict=None)
+'''
+
+[[accepted]]
+module = "pydatatracker.types._trackbase"
+function = "xǁTrackBaseǁ_tracking_premerge"
+reason = "others is built from foreign, so the lengths always match and strict never fires (#173)."
+diff = '''
+-                for node, seen_lock in zip(foreign, others, strict=True)
++                for node, seen_lock in zip(foreign, others, )
+'''
+
+[[accepted]]
+module = "pydatatracker.types._trackbase"
+function = "xǁTrackBaseǁ_tracking_premerge"
+reason = "others is built from foreign, so the lengths always match and strict never fires (#173)."
+diff = '''
+-                for node, seen_lock in zip(foreign, others, strict=True)
++                for node, seen_lock in zip(foreign, others, strict=False)
+'''
+
+[[accepted]]
+module = "pydatatracker.types._trackbase"
+function = "xǁTrackBaseǁ_tracking_scan_foreign"
+reason = "top is read only inside `not (top or ...)`, where None and False behave the same (#173)."
+diff = '''
+-                self._tracking_scan_foreign(item, False, lock, foreign, seen)
++                self._tracking_scan_foreign(item, None, lock, foreign, seen)
+'''
+
+[[accepted]]
+module = "pydatatracker.types._trackbase"
+function = "xǁTrackBaseǁ_tracking_remove_child_tracked_item"
+reason = "The key is present: it is checked just above (#173)."
+diff = '''
+-        self._tracking_child_tracked_items.pop(trackable_item._tracking_uuid, None)
++        self._tracking_child_tracked_items.pop(trackable_item._tracking_uuid, )
+'''
+
+[[accepted]]
+module = "pydatatracker.types._trackbase"
+function = "xǁTrackBaseǁ_tracking_remove_child_tracked_item"
+reason = "The key is present: _tracking_link_child sets it for every live parent (#173)."
+diff = '''
+-        trackable_item._tracking_parents.pop(self._tracking_uuid, None)
++        trackable_item._tracking_parents.pop(self._tracking_uuid, )
+'''
+
+[[accepted]]
+module = "pydatatracker.types._trackbase"
+function = "xǁTrackBaseǁtracking_changes"
+reason = "At most_recent == len both branches return every change (#173)."
+diff = '''
+-    if most_recent is None or most_recent >= len(self._tracking_changes):
++    if most_recent is None or most_recent > len(self._tracking_changes):
+'''
+
+[[accepted]]
+module = "pydatatracker.types._trackbase"
+function = "xǁTrackBaseǁtracking_changes"
+reason = "At most_recent == 0 both branches return [] (#173)."
+diff = '''
+-    if most_recent <= 0:
++    if most_recent < 0:
+'''
+
+[[accepted]]
+module = "pydatatracker.types._trackbase"
+function = "xǁTrackBaseǁ_tracking_notify_observers"
+reason = "It is registered as an observer only on linked children and removed on unlink, so every entry it receives is its own or from a current child (#173)."
+diff = '''
+-        change_log_entry.tracked_item_uuid != self._tracking_uuid
+-        and change_log_entry.tracked_item_uuid in self._tracking_child_tracked_items
++        change_log_entry.tracked_item_uuid != self._tracking_uuid or change_log_entry.tracked_item_uuid in self._tracking_child_tracked_items
+'''
+
+[[accepted]]
+module = "pydatatracker.types._trackbase"
+function = "xǁTrackBaseǁ_tracking_create_change_locked"
+reason = "dict.get(key) already defaults to None (#173, #176)."
+diff = '''
+-        self._tracking_format_tree_location(change_log_entry.extra.get("location", None))
++        self._tracking_format_tree_location(change_log_entry.extra.get("location", ))
+'''
+
+[[accepted]]
+module = "pydatatracker.types._trackbase"
+function = "xǁTrackBaseǁ_tracking_known_uuids_tree"
+reason = "It runs only inside `if level == 0`, where level += 1 and level = 1 both give 1 (#173, #176)."
+diff = '''
+-        level += 1
++        level = 1
+'''
+
+[[accepted]]
+module = "pydatatracker.types._trackbase"
+function = "xǁTrackBaseǁ_tracking_known_uuids_tree"
+reason = "emptybar values are only truth-tested; None and False are both falsy (#173)."
+diff = '''
+-    emptybar[level] = False
++    emptybar[level] = None
+'''
+
+[[accepted]]
+module = "pydatatracker.types._trackbase"
+function = "xǁTrackBaseǁ_tracking_convert_to_trackable"
+reason = "The only caller passes self._tracking_auto_convert, which is always truthy when it calls, so `x or True` equals `x or False` (#173)."
+diff = '''
+-            tracking_auto_convert=tracking_auto_convert or False,
++            tracking_auto_convert=tracking_auto_convert or True,
+'''
+
 # [[accepted]]
 # module = "pydatatracker.exporters"
 # function = "xǁJsonLinesExporterǁexport"
