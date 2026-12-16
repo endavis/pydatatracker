@@ -34,11 +34,12 @@ print(change.extra["data_pre_change"], change.stack)
 
 ## Observer references
 Observers are held by strong reference by default. Pass `weak=True` to
-`tracking_add_observer` to hold a bound method (`WeakMethod`) or other callable (`weakref.ref`)
-weakly: it is dropped silently once garbage collected, so a weakly registered temporary lambda
-with no other reference stops being called. Callables that cannot be weakly referenced are held
-strongly. The link a parent registers on each child is weak, so a parent and its children are
-freed together without waiting for the cycle collector.
+`tracking_add_observer` to hold a bound method (`WeakMethod`), a builtin bound method such as
+`items.append` (a weak reference to its owner), or another callable (`weakref.ref`) weakly: it is
+dropped silently once garbage collected, so a weakly registered temporary lambda with no other
+reference stops being called. Callables, or builtin-method owners, that cannot be weakly referenced
+(such as a `list`) are held strongly. The link a parent registers on each child is weak, so a parent
+and its children are freed together without waiting for the cycle collector.
 
 ## Collect change events via observers
 ```python
