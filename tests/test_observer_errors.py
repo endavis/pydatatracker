@@ -52,6 +52,20 @@ def test_failure_note_names_entry_and_commit_state() -> None:
     assert "already committed" in notes
 
 
+def test_failure_note_text_is_exact() -> None:
+    d = TrackedDict()
+    d.tracking_add_observer(_raiser(ValueError("boom")))
+
+    with pytest.raises(ValueError) as info:
+        d["a"] = 1
+
+    entry = d.tracking_changes()[-1]
+    assert info.value.__notes__ == [
+        f"raised by an observer of change entry {entry.uuid} (action=add); the mutation and "
+        "the entry were already committed, so do not retry"
+    ]
+
+
 def test_multiple_failures_raise_group_in_priority_order() -> None:
     seen: list[ChangeLogEntry] = []
     first, second = ValueError("one"), KeyError("two")

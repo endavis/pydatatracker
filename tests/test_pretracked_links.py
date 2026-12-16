@@ -364,3 +364,74 @@ def test_deepcopy_after_unlink_has_no_parents() -> None:
     assert restored._tracking_parents == {}
     restored["x"] = 5
     assert restored["x"] == 5
+
+
+# ---- 7. mutation-killing additions (#167) -----------------------------------
+
+
+def test_update_unlinks_tracked_value_after_a_plain_removed_value() -> None:
+    b = TrackedDict({"x": 0})
+    d = TrackedDict({"a": 1, "b": b})
+    d.update({"a": 2, "b": 3})
+    assert not _is_child(d, b)
+    before = len(d.tracking_changes())
+    b["x"] = 1
+    assert len(d.tracking_changes()) == before
+
+
+def test_update_relocates_a_kept_child_and_still_unlinks_the_next_one() -> None:
+    a = TrackedDict({"x": 0})
+    b = TrackedDict({"x": 0})
+    d = TrackedDict({"a": a, "a2": a, "b": b})
+    d.update({"a": 1, "b": 2})
+    assert _is_child(d, a)
+    assert not _is_child(d, b)
+    a["x"] = 1
+    assert _last_location(d).startswith("a2")
+
+
+def test_cycle_search_visits_a_shared_node_once_and_still_finds_the_target() -> None:
+    target = TrackedDict()
+    via_x = TrackedDict()
+    via_x["t"] = target
+    shared = TrackedDict()
+    via_a = TrackedDict()
+    via_a["s"] = shared
+    via_b = TrackedDict()
+    via_b["s"] = shared
+    root = TrackedDict()
+    root["x"] = via_x
+    root["a"] = via_a
+    root["b"] = via_b
+    target["r"] = root
+    assert not _is_child(target, root)
+    assert target["r"] is root
+    root["z"] = 1
+
+
+def test_any_parent_lock_rule_is_asked_about_the_child() -> None:
+    holder = Holder()
+    other = TrackedDict()
+    child = TrackedDict({"x": 0})
+    holder.one = child
+    other["c"] = child
+    holder.lock("one")
+    other.lock()
+    other.unlock()
+    assert child._tracking_locked
+    with pytest.raises(RuntimeError):
+        child["x"] = 1
+
+
+def test_dead_parent_is_pruned_when_the_child_is_stored_again() -> None:
+    import gc
+
+    child = TrackedDict({"x": 0})
+    parent = TrackedDict()
+    parent["c"] = child
+    assert len(child._tracking_parents) == 1
+    del parent
+    gc.collect()
+    parent2 = TrackedDict()
+    parent2["c"] = child
+    assert list(child._tracking_parents) == [parent2._tracking_uuid]

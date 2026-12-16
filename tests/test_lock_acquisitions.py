@@ -154,36 +154,52 @@ def test_standalone_track_changes_runs_under_lock() -> None:
     assert lock.count >= 1
 
 
-class _Plain(TrackedDict):
-    def __init__(self) -> None:
-        super().__init__()
-        self.calls: list[str] = []
+def _plain_type() -> Any:  # noqa: ANN401  # returns a freshly decorated TrackedDict subclass
+    """Define the decorated class during the calling test, so mutmut credits the test."""
 
-    @check_lock
-    def only_check(self) -> str:
-        self.calls.append("only_check")
-        return "ok"
+    class _Plain(TrackedDict):
+        def __init__(self) -> None:
+            super().__init__()
+            self.calls: list[str] = []
 
-    @check_lock
-    @check_lock
-    def doubled(self) -> str:
-        return "ok"
+        @check_lock
+        def only_check(self) -> str:
+            self.calls.append("only_check")
+            return "ok"
 
-    @check_lock
-    @track_changes
-    def tracked(self) -> str:
-        self._tracking_context["action"] = "custom"
-        return "ok"
+        @check_lock
+        @check_lock
+        def doubled(self) -> str:
+            return "ok"
+
+        @check_lock
+        @track_changes
+        def tracked(self) -> str:
+            self._tracking_context["action"] = "custom"
+            return "ok"
+
+        @check_lock
+        @track_changes
+        def tracked_args(self, a: int, *, b: int) -> tuple[int, int]:
+            self._tracking_context["action"] = "custom"
+            return (a, b)
+
+        @track_changes
+        def no_action(self) -> str:
+            self._tracking_context["value"] = 1
+            return "ok"
+
+    return _Plain
 
 
 def test_check_lock_without_track_changes_still_runs() -> None:
-    p = _Plain()
+    p = _plain_type()()
     assert p.only_check() == "ok"
     assert p.calls == ["only_check"]
 
 
 def test_stacked_check_lock_still_checks_locked() -> None:
-    p = _Plain()
+    p = _plain_type()()
     assert p.doubled() == "ok"
     p._tracking_locked = True
     with pytest.raises(RuntimeError):
@@ -191,8 +207,51 @@ def test_stacked_check_lock_still_checks_locked() -> None:
 
 
 def test_check_lock_over_track_changes_records_once() -> None:
-    p = _Plain()
+    p = _plain_type()()
     lock = _counting(p)
     assert p.tracked() == "ok"
     assert lock.count == 1
     assert p.tracking_changes()[-1].extra["action"] == "custom"
+
+
+def test_check_lock_over_track_changes_passes_args_and_kwargs() -> None:
+    p = _plain_type()()
+    lock = _counting(p)
+    assert p.tracked_args(1, b=2) == (1, 2)
+    assert lock.count == 1
+    assert p.tracking_changes()[-1].extra["action"] == "custom"
+
+
+def test_track_changes_without_action_records_nothing() -> None:
+    p = _plain_type()()
+    before = len(p.tracking_changes())
+    assert p.no_action() == "ok"
+    assert len(p.tracking_changes()) == before
+
+
+def test_store_of_same_tree_node_acquires_once() -> None:
+    d = TrackedDict({"a": {}}, tracking_auto_convert=True)
+    lock = _counting(d)
+    d["b"] = d["a"]
+    assert lock.count == 1
+
+
+def test_update_kwargs_of_same_tree_node_acquires_once() -> None:
+    d = TrackedDict({"a": {}}, tracking_auto_convert=True)
+    lock = _counting(d)
+    d.update(k=d["a"])
+    assert lock.count == 1
+
+
+def test_update_mapping_of_same_tree_node_acquires_once() -> None:
+    d = TrackedDict({"a": {}}, tracking_auto_convert=True)
+    lock = _counting(d)
+    d.update({"k": d["a"]})
+    assert lock.count == 1
+
+
+def test_extend_with_same_tree_node_acquires_once() -> None:
+    lst = TrackedList([{}], tracking_auto_convert=True)
+    lock = _counting(lst)
+    lst.extend([lst[0]])
+    assert lock.count == 1

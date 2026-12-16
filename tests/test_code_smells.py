@@ -37,7 +37,15 @@ def test_tracking_debug_uses_module_logger(caplog: pytest.LogCaptureFixture) -> 
     assert len(caplog.records) == 1
     record = caplog.records[0]
     assert record.name == "pydatatracker.types._trackbase"
-    assert record.getMessage().endswith(" - shown")
+    uuid = item._tracking_uuid
+    assert record.getMessage() == f"{uuid[:4]}..{uuid[-4:]} - shown"
+
+
+def test_tracking_debug_flag_is_off_by_default(caplog: pytest.LogCaptureFixture) -> None:
+    item = TrackedAttr()
+    with caplog.at_level(logging.INFO, logger="pydatatracker.types._trackbase"):
+        item._tracking_debug("hidden")
+    assert not caplog.records
 
 
 def test_trackbase_not_reexported() -> None:

@@ -396,3 +396,47 @@ def test_negative_max_changes_raises(cls: type) -> None:
     """A negative cap is rejected for every container type."""
     with pytest.raises(ValueError, match="tracking_max_changes"):
         cls(tracking_max_changes=-1)
+
+
+# --- change-entry defaults (#167) ---
+
+
+def test_change_entry_type_defaults_to_the_container_type() -> None:
+    tracked = TrackedDict()
+    tracked["a"] = 1
+    assert tracked.tracking_changes()[-1].extra["type"] == "TrackedDict"
+    assert tracked.tracking_changes()[0].extra["type"] == "TrackedDict"
+
+
+def test_explicit_change_entry_fields_override_the_defaults() -> None:
+    from pydatatracker.types.actor import tracking_actor
+
+    tracked = TrackedDict()
+    with tracking_actor("alice"):
+        tracked.tracking_create_change(action="custom", locked=True, type="Custom", actor="bob")
+    entry = tracked.tracking_changes()[-1]
+    assert entry.extra["locked"] == "True"
+    assert entry.extra["type"] == "Custom"
+    assert entry.actor == "bob"
+
+
+def test_change_entry_actor_defaults_to_the_current_actor() -> None:
+    from pydatatracker.types.actor import tracking_actor
+
+    tracked = TrackedDict()
+    with tracking_actor("alice"):
+        tracked["a"] = 1
+    assert tracked.tracking_changes()[-1].actor == "alice"
+
+
+def test_init_entry_records_the_initial_data() -> None:
+    tracked = TrackedDict({"a": 1})
+    assert tracked.tracking_changes()[0].extra["init_data"] == str(tracked)
+
+
+def test_unlock_entry_records_the_unlocked_state() -> None:
+    tracked = TrackedDict()
+    tracked.lock()
+    assert tracked.tracking_changes()[-1].extra["locked"] == "True"
+    tracked.unlock()
+    assert tracked.tracking_changes()[-1].extra["locked"] == "False"
