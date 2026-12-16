@@ -70,3 +70,60 @@ def test_kafka_exporter() -> None:
     exporter = KafkaExporter(producer, topic="changes")
     exporter(_make_change())
     assert producer.messages
+
+
+def test_json_lines_exporter_creates_nested_parent_directories(tmp_path: Path) -> None:
+    target = tmp_path / "a" / "b" / "changes.jsonl"
+    exporter = JsonLinesExporter(target)
+    exporter(_make_change())
+    assert len(target.read_text().splitlines()) == 1
+
+
+class _S3Client:
+    def __init__(self) -> None:
+        self.calls: list[dict[str, object]] = []
+
+    def put_object(self, **kwargs: object) -> None:
+        self.calls.append(kwargs)
+
+
+def test_s3_exporter_exact_key_and_body() -> None:
+    client = _S3Client()
+    change = _make_change()
+    S3Exporter(client, bucket="test", prefix="logs")(change)
+    assert client.calls == [
+        {
+            "Bucket": "test",
+            "Key": f"logs/{change.uuid}.json",
+            "Body": json.dumps(change.to_dict()).encode("utf-8"),
+        }
+    ]
+
+
+def test_s3_exporter_default_prefix() -> None:
+    client = _S3Client()
+    change = _make_change()
+    S3Exporter(client, bucket="b")(change)
+    assert client.calls[0]["Key"] == f"changes/{change.uuid}.json"
+
+
+@pytest.mark.parametrize("prefix", ["inboX", "inboX/"])
+def test_s3_exporter_prefix_normalization_keeps_trailing_capital_x(prefix: str) -> None:
+    client = _S3Client()
+    change = _make_change()
+    S3Exporter(client, bucket="b", prefix=prefix)(change)
+    assert client.calls[0]["Key"] == f"inboX/{change.uuid}.json"
+
+
+def test_kafka_exporter_exact_topic_and_payload() -> None:
+    class Producer:
+        def __init__(self) -> None:
+            self.messages: list[tuple[str, bytes]] = []
+
+        def send(self, topic: str, payload: bytes) -> None:
+            self.messages.append((topic, payload))
+
+    producer = Producer()
+    change = _make_change()
+    KafkaExporter(producer, topic="changes")(change)
+    assert producer.messages == [("changes", json.dumps(change.to_dict()).encode("utf-8"))]

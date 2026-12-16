@@ -910,3 +910,30 @@ def test_tracked_list_sort_key_error_leaves_list_unchanged() -> None:
         tracked.sort(key=boom)
     assert list(tracked) == [3, 1, 2]
     assert len(tracked.tracking_changes()) == before
+
+
+def test_tracked_list_shared_child_relocates_to_first_remaining_index() -> None:
+    child = TrackedDict({"s": 1})
+    tracked = TrackedList([child, child, child])
+
+    tracked[0] = 5
+
+    assert tracked._tracking_child_tracked_items[child._tracking_uuid]["location"] == 1
+    child["s"] = 2
+    assert _latest_change(tracked).extra["location"] == "1:s"
+
+
+def test_tracked_list_slice_assignment_records_new_values() -> None:
+    tracked = TrackedList([1, 2, 3])
+
+    tracked[0:2] = [7, 8, 9]
+
+    assert _latest_change(tracked).extra == {
+        "removed_items": "[1, 2]",
+        "action": "update",
+        "value": "[7, 8, 9]",
+        "location": "slice(0, 2, None)",
+        "method": "__setitem__",
+        "locked": "False",
+        "type": "TrackedList",
+    }
