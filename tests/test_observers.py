@@ -1,10 +1,13 @@
 import gc
+import sys
+import types
 import weakref
 
 import pytest
 
 from pydatatracker import TrackedDict
-from pydatatracker.observers import telemetry_observer
+from pydatatracker.observers import MetricsObserver, telemetry_observer
+from pydatatracker.utils.changelog import ChangeLogEntry
 
 
 class DummyCounter:
@@ -33,6 +36,47 @@ def test_telemetry_observer_counts() -> None:
     tracked.tracking_add_observer(telemetry_observer(counter))
     tracked["foo"] = "bar"
     assert counter.counts
+
+
+def test_metrics_observer_counts_action_label() -> None:
+    counter = DummyCounter()
+    MetricsObserver(counter)(ChangeLogEntry("u", action="update"))
+    assert counter.counts == {(("action", "update"),): 1}
+
+
+def test_metrics_observer_unknown_action_default() -> None:
+    counter = DummyCounter()
+    MetricsObserver(counter)(ChangeLogEntry("u", location="x"))
+    assert counter.counts == {(("action", "unknown"),): 1}
+
+
+def test_telemetry_observer_missing_prometheus(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "prometheus_client", None)
+    with pytest.raises(
+        RuntimeError, match=r"^Install prometheus_client or pass an existing counter$"
+    ) as info:
+        telemetry_observer()
+    assert isinstance(info.value.__cause__, ImportError)
+
+
+def test_telemetry_observer_default_counter(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FakeCounter(DummyCounter):
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            super().__init__()
+            self.args = args
+            self.kwargs = kwargs
+
+    module = types.ModuleType("prometheus_client")
+    module.Counter = FakeCounter  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "prometheus_client", module)
+
+    observer = telemetry_observer()
+    counter = observer.counter
+    assert isinstance(counter, FakeCounter)
+    assert counter.args == ("pydatatracker_changes", "Total changes", ["action"])
+    assert counter.kwargs == {}
+    observer(ChangeLogEntry("u", action="add"))
+    assert counter.counts == {(("action", "add"),): 1}
 
 
 # --- weak observer reference semantics (#4) ---

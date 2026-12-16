@@ -2,14 +2,23 @@
 
 from __future__ import annotations
 
+import json
+import logging
+import sys
+import types
+from pathlib import Path
+
 import pytest
 
 from pydatatracker import ChangeCollector
+from pydatatracker.exporters import HttpExporter, JsonLinesExporter, S3Exporter
 from pydatatracker.observers import (
     FilteredObserver,
     _resolve_callable,
     build_observer_from_config,
     filtered_observer,
+    json_file_observer,
+    logging_observer,
 )
 from pydatatracker.utils import changelog
 from pydatatracker.utils.changelog import ChangeLogEntry
@@ -207,3 +216,177 @@ def test_add_to_ignore_in_stack_filters_actor(monkeypatch: pytest.MonkeyPatch) -
     changelog.add_to_ignore_in_stack(["test_observer_helpers.py"])
     filtered = ChangeLogEntry("u", capture_stack=True, action="add").actor
     assert "test_observer_helpers.py" not in filtered
+
+
+# --- logging_observer / json_file_observer ---
+
+
+def test_logging_observer_default_logger_and_message(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO)
+    logging_observer()(_entry("add", "loc"))
+    assert len(caplog.records) == 1
+    record = caplog.records[0]
+    assert record.name == "pydatatracker"
+    assert record.levelno == logging.INFO
+    assert record.getMessage() == "change uuid-1 action=add location=loc"
+
+
+def test_logging_observer_uses_given_logger(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO)
+    logging_observer(logging.getLogger("custom.obs"))(_entry("add"))
+    assert [r.name for r in caplog.records] == ["custom.obs"]
+
+
+def test_json_file_observer_creates_parents_and_appends(tmp_path: Path) -> None:
+    target = tmp_path / "a" / "b" / "log.jsonl"
+    observer = json_file_observer(target)
+    first, second = _entry("add"), _entry("remove")
+    observer(first)
+    observer(second)
+    lines = target.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 2
+    assert [json.loads(line) for line in lines] == [first.to_dict(), second.to_dict()]
+
+
+# --- build_observer_from_config ---
+
+
+class _FakeClient:
+    pass
+
+
+class _FakeProducer:
+    pass
+
+
+@pytest.fixture
+def fake_module(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
+    module = types.ModuleType("_observer_config_fake")
+    calls: list[tuple[str, dict[str, object]]] = []
+
+    def post(url: str, json: object = None, **kwargs: object) -> None:
+        calls.append((url, {"json": json, **kwargs}))
+
+    module.post = post  # type: ignore[attr-defined]
+    module.calls = calls  # type: ignore[attr-defined]
+    module.make_client = _FakeClient  # type: ignore[attr-defined]
+    module.make_producer = _FakeProducer  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "_observer_config_fake", module)
+    return module
+
+
+def test_build_change_collector_without_options() -> None:
+    observer = build_observer_from_config({"type": "change_collector"})
+    assert isinstance(observer, ChangeCollector)
+    assert observer.capacity is None
+
+
+def test_build_filtered_observer_options() -> None:
+    observer = build_observer_from_config(
+        {
+            "type": "filtered",
+            "observer": {"type": "change_collector"},
+            "options": {"actions": ["add"], "locations": ["x"]},
+        }
+    )
+    assert isinstance(observer, FilteredObserver)
+    assert observer.actions == {"add"}
+    assert observer.locations == {"x"}
+    assert isinstance(observer.observer, ChangeCollector)
+
+
+def test_build_logging_observer_default_logger(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO)
+    build_observer_from_config({"type": "logging"})(_entry("add"))
+    assert [r.name for r in caplog.records] == ["pydatatracker"]
+
+
+def test_build_logging_observer_named_logger(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO)
+    observer = build_observer_from_config({"type": "logging", "options": {"logger": "custom.cfg"}})
+    observer(_entry("add"))
+    assert [r.name for r in caplog.records] == ["custom.cfg"]
+
+
+def test_build_json_lines_exporter(tmp_path: Path) -> None:
+    observer = build_observer_from_config(
+        {"type": "json_lines_exporter", "options": {"path": str(tmp_path / "x.jsonl")}}
+    )
+    assert isinstance(observer, JsonLinesExporter)
+    assert observer.path == tmp_path / "x.jsonl"
+
+
+def test_build_http_exporter_with_params(fake_module: types.ModuleType) -> None:
+    observer = build_observer_from_config(
+        {
+            "type": "http_exporter",
+            "options": {
+                "post_callable": "_observer_config_fake.post",
+                "url": "https://x.example/",
+                "params": {"timeout": 5},
+            },
+        }
+    )
+    assert isinstance(observer, HttpExporter)
+    assert observer.post is fake_module.post
+    assert observer.url == "https://x.example/"
+    assert observer.kwargs == {"timeout": 5}
+    entry = _entry("add")
+    observer(entry)
+    assert fake_module.calls == [("https://x.example/", {"json": entry.to_dict(), "timeout": 5})]
+
+
+def test_build_http_exporter_without_params(fake_module: types.ModuleType) -> None:
+    observer = build_observer_from_config(
+        {
+            "type": "http_exporter",
+            "options": {"post_callable": "_observer_config_fake.post", "url": "https://x.example/"},
+        }
+    )
+    assert isinstance(observer, HttpExporter)
+    assert observer.kwargs == {}
+
+
+def test_build_s3_exporter_with_prefix(fake_module: types.ModuleType) -> None:
+    observer = build_observer_from_config(
+        {
+            "type": "s3_exporter",
+            "options": {
+                "client_callable": "_observer_config_fake.make_client",
+                "bucket": "bkt",
+                "prefix": "logs",
+            },
+        }
+    )
+    assert isinstance(observer, S3Exporter)
+    assert isinstance(observer.client, _FakeClient)
+    assert observer.bucket == "bkt"
+    assert observer.prefix == "logs/"
+
+
+def test_build_s3_exporter_default_prefix(fake_module: types.ModuleType) -> None:
+    observer = build_observer_from_config(
+        {
+            "type": "s3_exporter",
+            "options": {"client_callable": "_observer_config_fake.make_client", "bucket": "bkt"},
+        }
+    )
+    assert isinstance(observer, S3Exporter)
+    assert observer.bucket == "bkt"
+    assert observer.prefix == "changes/"
+
+
+def test_build_kafka_exporter(fake_module: types.ModuleType) -> None:
+    observer = build_observer_from_config(
+        {
+            "type": "kafka_exporter",
+            "options": {"producer_callable": "_observer_config_fake.make_producer", "topic": "t"},
+        }
+    )
+    assert getattr(observer, "topic", None) == "t"
+    assert isinstance(getattr(observer, "producer", None), _FakeProducer)
+
+
+def test_build_unknown_observer_type_message() -> None:
+    with pytest.raises(ValueError, match=r"^unknown observer type: bogus$"):
+        build_observer_from_config({"type": "bogus"})
