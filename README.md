@@ -234,7 +234,7 @@ This project includes comprehensive tooling:
 ### Core Tools
 - **uv** - Fast Python package installer and dependency manager
 - **ruff** - Extremely fast Python linter and formatter
-- **mypy** - Static type checker with strict mode
+- **mypy** - Static type checker; `[tool.mypy]` in `pyproject.toml` requires annotations on every function and flags unused ignores and unreachable code
 - **pytest** - Testing framework with parallel execution (pytest-xdist)
 
 ### Quality & Security
