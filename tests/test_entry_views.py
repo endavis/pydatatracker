@@ -599,9 +599,23 @@ def test_a_subclass_with_slots_stays_an_immutable_entry() -> None:
         entry.path = ()
 
 
-def test_a_subclass_without_slots_is_refused() -> None:
+def test_a_plain_subclass_works_and_can_override_the_actor_lookup() -> None:
     class Loose(ChangeLogEntry):
-        pass
+        def find_relevant_actor(self) -> str:
+            return "from the subclass"
 
-    with pytest.raises(TypeError, match="__slots__"):
-        Loose("u", capture_stack=False)
+    entry = Loose("u", action="add", value="x", path=("k",))
+    assert type(entry) is Loose
+    assert (entry.actor, entry.action, entry.value) == ("from the subclass", "add", "'x'")
+    assert entry.path == ("k",)
+    assert len(entry.tree) == 0
+    with pytest.raises(AttributeError, match="ChangeLogEntry is immutable"):
+        entry.actor = "other"
+
+
+def test_the_error_of_a_view_names_the_public_class() -> None:
+    root = TrackedDict(tracking_auto_convert=True)
+    root["a"] = {}
+    root["a"]["k"] = 1
+    with pytest.raises(AttributeError, match=r"^ChangeLogEntry is immutable: cannot set 'actor'"):
+        root.tracking_changes()[-1].actor = "x"

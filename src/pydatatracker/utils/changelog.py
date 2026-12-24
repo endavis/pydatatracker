@@ -300,6 +300,18 @@ class ReadOnlyDict(dict):
 _put = object.__setattr__
 _NO_STACK = FrozenList()
 _NO_TREE = FrozenList()
+# What ``ChangeLogEntry._init`` stores; ``tree`` is computed when it is first read.
+_BUILT_FIELDS = (
+    "uuid",
+    "tracked_item_uuid",
+    "created_time",
+    "actor",
+    "stack",
+    "extra",
+    "path",
+    "truncated",
+    "_site",
+)
 
 
 def _tree_item(site: tuple[str, bool, str], uuid: str, location: Any) -> ReadOnlyDict:
@@ -401,40 +413,39 @@ class ChangeLogEntry:
                     - method: The method name that caused the change
 
         """
-        kind = type(self)
-        try:
-            _put(self, "__class__", _Building)
-        except TypeError as exc:
-            msg = f"a subclass of ChangeLogEntry must declare __slots__ = (), got {kind.__name__}"
-            raise TypeError(msg) from exc
-        self._init(item_uuid, capture_stack, kwargs, None, kind)
+        built = _Building.__new__(_Building)
+        built._init(self, item_uuid, capture_stack, kwargs, None)
+        for name in _BUILT_FIELDS:
+            _put(self, name, getattr(built, name))
 
     @staticmethod
     def _create(
         item_uuid: str, capture_stack: bool, extra: dict[str, Any], site: Any
     ) -> "ChangeLogEntry":
         """Build the entry of a container's change; ``extra`` is used and changed in place."""
-        entry = _Building.__new__(_Building)
-        entry._init(item_uuid, capture_stack, extra, site, ChangeLogEntry)
+        entry: ChangeLogEntry = _Building.__new__(_Building)
+        entry._init(entry, item_uuid, capture_stack, extra, site)
+        entry.__class__ = ChangeLogEntry
         return entry
 
     def _init(
         self,
+        caller: "ChangeLogEntry",
         item_uuid: str,
         capture_stack: bool,
         extra: dict[str, Any],
         site: Any,
-        kind: type["ChangeLogEntry"],
     ) -> None:
-        """Fill in an entry that is open to stores, render and bound ``extra``, then close it.
+        """Fill in an entry that is open to stores; render and bound ``extra``.
 
-        Capturing the actor and the stack calls ``get_stack`` and ``find_relevant_actor``.
+        Capturing the actor and the stack calls ``get_stack`` and ``find_relevant_actor`` of
+        ``caller``, the entry asked for, so a subclass can override them.
         """
         path = extra.pop("path", ())
         actor = extra.pop("actor", None)
         if capture_stack and actor is None:
-            stack = FrozenList(self.get_stack())
-            actor = self.find_relevant_actor()
+            stack = FrozenList(caller.get_stack())
+            actor = caller.find_relevant_actor()
         else:
             stack = _NO_STACK
         truncated = False
@@ -464,7 +475,6 @@ class ChangeLogEntry:
         self.path = path if type(path) is tuple else tuple(path)
         self.truncated = truncated
         self._site = site
-        self.__class__ = kind
 
     def _view(self, item_uuid: str, location: Any, child_delimiter: str, site: Any) -> Any:
         """Return this entry as an ancestor sees it.
@@ -496,12 +506,12 @@ class ChangeLogEntry:
 
     def __setattr__(self, name: str, value: Any) -> None:
         """Refuse to change an entry."""
-        msg = f"{type(self).__name__} is immutable: cannot set {name!r}"
+        msg = f"ChangeLogEntry is immutable: cannot set {name!r}"
         raise AttributeError(msg)
 
     def __delattr__(self, name: str) -> None:
         """Refuse to change an entry."""
-        msg = f"{type(self).__name__} is immutable: cannot delete {name!r}"
+        msg = f"ChangeLogEntry is immutable: cannot delete {name!r}"
         raise AttributeError(msg)
 
     def __getattr__(self, name: str) -> Any:

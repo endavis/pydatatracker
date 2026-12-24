@@ -94,9 +94,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is removed, `header_column_width` can no longer be set, and an entry takes no other attributes.
   Migration: build the entry you want with `entry.replace(tree=..., stack=..., uuid=...)` (any of
   `uuid`, `tracked_item_uuid`, `created_time`, `actor`, `stack`, `extra`, `path`, `tree`,
-  `truncated`), pass `header_column_width=` to `format_detailed` or `format_data`, change the copy
-  from `to_dict()` rather than `entry.extra`, and give a `ChangeLogEntry` subclass
-  `__slots__ = ()`.
+  `truncated`), pass `header_column_width=` to `format_detailed` or `format_data`, and change the
+  copy from `to_dict()` rather than `entry.extra`. An entry pickled by an earlier release cannot be
+  loaded; export with `to_dict()` to keep entries across releases.
 - `lock()` and `unlock()` of a subtree now record one entry per history for the call (#224). Each
   node the call locks still records its own entry, but it no longer reaches a parent that the call
   also locks. Before, `root.lock()` added one entry to `root` per descendant and one to every node
