@@ -274,6 +274,12 @@ jobs:
           mkdir -p tmp
           uv run pytest -n auto --cov --cov-report=xml:tmp/coverage.xml --cov-report=term -v --durations=0 --durations-min=0.05 --junitxml=tmp/junit.xml --ignore=tests/benchmarks/
 
+      # Package-only gate after the combined one (pyproject.toml fail_under), so tools/ cannot
+      # carry the package. Same command as `doit code_coverage`. Local change, upstream:
+      # endavis/pyproject-template#1527.
+      - name: Check the package coverage
+        run: uv run coverage report --include='src/pydatatracker/*' --omit='*/_version.py' --fail-under=95 --skip-covered
+
       - name: Show the coverage core
         if: always()
         run: grep "Using core=" tmp/coverage-debug.txt || echo "No coverage core line found"

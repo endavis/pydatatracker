@@ -191,7 +191,12 @@ def task_code_coverage() -> dict[str, Any]:
         "actions": [
             "uv run pytest "
             "--cov --cov-report=term-missing "
-            "--cov-report=html:tmp/htmlcov --cov-report=xml:tmp/coverage.xml -v"
+            "--cov-report=html:tmp/htmlcov --cov-report=xml:tmp/coverage.xml -v",
+            # Package-only gate after the combined one; keep in step with the CI coverage
+            # job (tests/test_package_coverage_gate.py). Local change; drop on a template sync that
+            # ships a package gate (upstream issue #1527).
+            "uv run coverage report --include='src/pydatatracker/*' "
+            "--omit='*/_version.py' --fail-under=95 --skip-covered",
         ],
         "title": title_with_actions,
     }

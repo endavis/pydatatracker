@@ -35,6 +35,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Removed the template skeleton's example scripts, the deployment and example pages, and the
   development-workflow half of the usage guide, which described a CLI and server this package does
   not have. `examples/` now holds three runnable scripts that use the package (#211).
+- The source distribution now holds only the package, its tests, the docs, the licence, the
+  README and the changelog, instead of every tracked file including the development tooling
+  (#213).
 
 ### Fixed
 
