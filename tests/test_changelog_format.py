@@ -35,16 +35,17 @@ def _pinned_entry(**overrides: object) -> ChangeLogEntry:
     }
     kwargs.update(overrides)
     entry = ChangeLogEntry("obj-1", capture_stack=False, actor="tester", **kwargs)
-    entry.uuid = "c" * 32
-    entry.created_time = datetime.datetime(2026, 1, 2, 3, 4, 5, 6, tzinfo=datetime.UTC)
-    entry.tree = [
-        {"type": "TrackedDict", "uuid": "t0", "location": "root"},
-        {"type": "TrackedList", "uuid": "t1"},
-        {"type": "TrackedDict", "uuid": "t2", "location": "k2"},
-        {"type": "TrackedAttr", "uuid": "t3", "location": "k3"},
-    ]
-    entry.stack = ['File "a.py", line 1, in f', 'File "b.py", line 2, in g']
-    return entry
+    return entry.replace(
+        uuid="c" * 32,
+        created_time=datetime.datetime(2026, 1, 2, 3, 4, 5, 6, tzinfo=datetime.UTC),
+        tree=[
+            {"type": "TrackedDict", "uuid": "t0", "location": "root"},
+            {"type": "TrackedList", "uuid": "t1"},
+            {"type": "TrackedDict", "uuid": "t2", "location": "k2"},
+            {"type": "TrackedAttr", "uuid": "t3", "location": "k3"},
+        ],
+        stack=['File "a.py", line 1, in f', 'File "b.py", line 2, in g'],
+    )
 
 
 _TOP = [
@@ -137,11 +138,12 @@ def test_eq_and_hash() -> None:
 
 
 def test_to_dict_exact() -> None:
-    entry = ChangeLogEntry("obj-1", capture_stack=False, actor="tester", type="update")
-    entry.uuid = "c" * 32
-    entry.created_time = datetime.datetime(2026, 1, 2, 3, 4, 5, 6, tzinfo=datetime.UTC)
-    entry.stack = ["frame-a"]
-    entry.tree = [{"type": "TrackedDict", "uuid": "p"}]
+    entry = ChangeLogEntry("obj-1", capture_stack=False, actor="tester", type="update").replace(
+        uuid="c" * 32,
+        created_time=datetime.datetime(2026, 1, 2, 3, 4, 5, 6, tzinfo=datetime.UTC),
+        stack=["frame-a"],
+        tree=[{"type": "TrackedDict", "uuid": "p"}],
+    )
     assert entry.to_dict() == {
         "uuid": "c" * 32,
         "tracked_item_uuid": "obj-1",
@@ -160,26 +162,22 @@ def test_format_data_attribute_lookup() -> None:
 
 
 def test_format_data_literal_eval() -> None:
-    entry = _pinned_entry()
-    entry.extra["note"] = "'abc'"
+    entry = _pinned_entry(note="'abc'")
     assert entry.format_data("note", 10) == ["Note              : abc"]
 
 
 def test_format_data_none_string_filtered() -> None:
-    entry = _pinned_entry()
-    entry.extra["note"] = "'None'"
+    entry = _pinned_entry(note="'None'")
     assert entry.format_data("note", 10) == []
 
 
 def test_format_data_empty_filtered() -> None:
-    entry = _pinned_entry()
-    entry.extra["note"] = ""
+    entry = _pinned_entry(note="")
     assert entry.format_data("note", 10) == []
 
 
 def test_format_data_width_boundary() -> None:
-    entry = _pinned_entry()
-    entry.extra["note"] = repr([_A36, _B37])
+    entry = _pinned_entry(note=repr([_A36, _B37]))
     assert len(entry.extra["note"]) == 81
     assert entry.format_data("note", 10) == [
         f"Note              : ['{_A36}',",
@@ -188,8 +186,7 @@ def test_format_data_width_boundary() -> None:
 
 
 def test_format_data_exactly_n_lines() -> None:
-    entry = _pinned_entry()
-    entry.extra["note"] = repr(["a" * 30, "b" * 30, "c" * 30])
+    entry = _pinned_entry(note=repr(["a" * 30, "b" * 30, "c" * 30]))
     assert entry.format_data("note", 3) == _NOTE
 
 
@@ -215,8 +212,7 @@ def test_format_detailed_defaults() -> None:
 
 
 def test_format_detailed_root_without_location() -> None:
-    entry = _pinned_entry()
-    entry.tree = [{"type": "TrackedDict", "uuid": "t0"}]
+    entry = _pinned_entry().replace(tree=[{"type": "TrackedDict", "uuid": "t0"}])
     assert entry.format_detailed() == [
         *_TOP,
         "Tree              : TrackedDict(t0)",
@@ -225,8 +221,7 @@ def test_format_detailed_root_without_location() -> None:
 
 
 def test_format_detailed_stack_truncation() -> None:
-    entry = _pinned_entry()
-    entry.stack = [f"frame-{i:02d}" for i in range(45)]
+    entry = _pinned_entry().replace(stack=[f"frame-{i:02d}" for i in range(45)])
     lines = entry.format_detailed(show_stack=True)
     idx = lines.index("Stack             :")
     assert lines[idx + 1 :] == [f"                  frame-{i:02d}" for i in range(5, 45)]

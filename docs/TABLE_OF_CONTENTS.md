@@ -24,7 +24,7 @@ Complete index of all documentation, organized by audience and as a full alphabe
 - [Threading](usage/threading.md) - How tracked containers behave under concurrent use, what the tree-wide lock guards, and what it does not
 - [Usage Guide](usage/basics.md) - Using the tracked containers, observers and exporters
 - [Using This Template](template/index.md) - Overview of using pyproject-template for your Python projects
-- [What a change entry contains](usage/change-entries.md) - The fields of a ChangeLogEntry, its actions, how values are rendered and bounded, the path of every mutator, and what is decided but not yet in place.
+- [What a change entry contains](usage/change-entries.md) - The fields of a ChangeLogEntry, its actions, how values are rendered and bounded, the path of every mutator, how an ancestor stores a change, and that entries cannot be changed.
 <!-- END:audience=users -->
 
 ### For Contributors
@@ -100,7 +100,7 @@ Complete index of all documentation, organized by audience and as a full alphabe
 - [Template Tools Reference](template/tools-reference.md) - Complete reference for all template tools in tools/pyproject_template/
 - [Threading](usage/threading.md) - How tracked containers behave under concurrent use, what the tree-wide lock guards, and what it does not
 - [Tooling Roles and Architectural Boundaries](development/tooling-roles.md) - What each tool is for, who uses it, and where runtime code ends and dev tooling begins
-- [What a change entry contains](usage/change-entries.md) - The fields of a ChangeLogEntry, its actions, how values are rendered and bounded, the path of every mutator, and what is decided but not yet in place.
+- [What a change entry contains](usage/change-entries.md) - The fields of a ChangeLogEntry, its actions, how values are rendered and bounded, the path of every mutator, how an ancestor stores a change, and that entries cannot be changed.
 <!-- END:audience=contributors -->
 
 ### For AI Agents
@@ -205,7 +205,7 @@ Complete index of all documentation, organized by audience and as a full alphabe
 - [Tooling Roles and Architectural Boundaries](development/tooling-roles.md) - What each tool is for, who uses it, and where runtime code ends and dev tooling begins
 - [Usage Guide](usage/basics.md) - Using the tracked containers, observers and exporters
 - [Using This Template](template/index.md) - Overview of using pyproject-template for your Python projects
-- [What a change entry contains](usage/change-entries.md) - The fields of a ChangeLogEntry, its actions, how values are rendered and bounded, the path of every mutator, and what is decided but not yet in place.
+- [What a change entry contains](usage/change-entries.md) - The fields of a ChangeLogEntry, its actions, how values are rendered and bounded, the path of every mutator, how an ancestor stores a change, and that entries cannot be changed.
 <!-- END:all -->
 
 ---

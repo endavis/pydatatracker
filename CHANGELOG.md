@@ -82,8 +82,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ast.literal_eval`. `format_detailed()` and `tracking_get_formatted_updates()` show the
   parsed value, so a string appears with its quotes.
 
+- A change is stored once and entries cannot be changed (#224). The container that makes a change
+  creates one entry; each ancestor records a light view of it with its own `uuid`,
+  `tracked_item_uuid`, `path`, `tree` and `extra["location"]`, so a change at depth 10 stores one
+  entry and ten small views instead of eleven full copies (4.3 KB instead of 12.8 KB per change).
+  Observers of an ancestor receive the view, and everything a reader got from a forwarded entry
+  has the same content. Assigning to or deleting an attribute of an entry raises
+  `AttributeError`; `extra` is a read-only `dict` whose writes raise `TypeError` (`json.dumps`,
+  `==` and `{**extra}` still work, and `extra.copy()` is a plain `dict`); `stack` and `tree` are
+  read-only lists that compare equal to a `list`; `to_dict()` returns fresh copies. `add_to_tree`
+  is removed, `header_column_width` can no longer be set, and an entry takes no other attributes.
+  Migration: build the entry you want with `entry.replace(tree=..., stack=..., uuid=...)` (any of
+  `uuid`, `tracked_item_uuid`, `created_time`, `actor`, `stack`, `extra`, `path`, `tree`,
+  `truncated`), pass `header_column_width=` to `format_detailed` or `format_data`, change the copy
+  from `to_dict()` rather than `entry.extra`, and give a `ChangeLogEntry` subclass
+  `__slots__ = ()`.
+- `lock()` and `unlock()` of a subtree now record one entry per history for the call (#224). Each
+  node the call locks still records its own entry, but it no longer reaches a parent that the call
+  also locks. Before, `root.lock()` added one entry to `root` per descendant and one to every node
+  above it per descendant (a dict with 1,000 children gained 2,002 entries for `lock()` and
+  `unlock()`); now `root` gains one and each descendant one. The parents above the node `lock()` was
+  called on get one view of its entry, and a parent outside the locked subtree gets one view of
+  each of its locked children. A `TrackedAttr` whole-object `lock()` keeps its per-attribute
+  entries in its own history only. Migration: read a node's own history for the lock state of the
+  node, and do not count on a `lock` or `unlock` entry per descendant in a parent's history.
+
 ### Added
 
+- `ChangeLogEntry.replace(**changes)` returns a standalone entry with some attributes replaced;
+  `FrozenList` and `ReadOnlyDict` in `pydatatracker.utils.changelog` are the read-only list and
+  dict of an entry (#224).
 - `ChangeLogEntry` has typed `action`, `method`, `path`, `value` and `old_value`. `path` is a tuple
   of the real keys and indexes from the recording container down to the change, so key `1` and key
   `"1"` differ; `extra` keeps its keys (its values change as described under Breaking changes).
@@ -102,6 +130,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A write is no slower and a nested write is much faster (#224). Minimum of three alternating
+  runs of 40 repeats of 3,000 writes, one machine, before and after: `setitem` on a flat container
+  7.9 to 7.7 µs and `append` 10.0 to 9.2 µs; `setitem` one, five and ten levels below the root
+  11.3 to 10.4, 23.3 to 18.3 and 38.9 to 26.8 µs. Memory per change, all histories together: 1,209
+  to 819 bytes flat, and 2,269 to 1,166, 6,755 to 2,551 and 12,822 to 4,282 bytes at one, five and
+  ten levels. `lock()` and `unlock()` of a dict with 1,000 children take 13.5 ms instead of 20.1.
 - Containers now share their tree lock through a group that is merged with one pointer, so the
   lock step of linking and unlinking takes constant time instead of walking the subtree (#225).
   Only that step is constant: the cycle check and the recorded `repr` of a link still walk the

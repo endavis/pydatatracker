@@ -13,7 +13,7 @@ tags:
 
 ## Status
 
-Accepted. Most of it is in place (Issues #222 and #223); the storage of forwarded entries is decided and built by Issue #224. [What a change entry contains](../usage/change-entries.md) marks which.
+Accepted and in place (Issues #222, #223 and #224). [What a change entry contains](../usage/change-entries.md) describes it.
 
 ## Decision
 
@@ -31,7 +31,11 @@ Accepted. Most of it is in place (Issues #222 and #223); the storage of forwarde
 
 **Serialised form.** `to_dict()` is always accepted by `json.dumps(allow_nan=False)`: `None`, `bool`, `int`, `str` and finite `float` stay, every other key is `{"type", "repr"}` with a bounded `repr` that cannot raise. Exporters need no handling of their own.
 
-**Storage (decided, built by #224).** The origin container creates one immutable entry; an ancestor stores a view, the entry plus its own path prefix, and a child with two paths to a root yields two views. `extra` becomes read-only, `to_dict()` returns copies, and `lock()`/`unlock()` of a subtree may record one summary entry per ancestor. Until then every ancestor holds a copy with the path prefix added.
+**Storage.** The container where a change happens creates one entry. Each ancestor records a view of it: the shared entry plus what differs per ancestor, which is its own `uuid` and `tracked_item_uuid`, the key of the child it came through (`path`, the `location` prefix) and its place in the `tree`. A view reads `created_time`, `actor`, `stack`, `truncated` and every `extra` key but `location` from the entry, so nothing is copied per level. The view's `path`, `tree` and `extra["location"]` are built from the key objects it holds when first read; they are fixed when the change is made, because the view keeps the key as it was, so a later move, rename or unlink of the child does not change an old entry. A child with two paths to a root yields two views, one per path. A view holds the entry below it and keys, never a container or a stored value. Each history drops its own entries: `tracking_max_changes` on an ancestor does not remove an entry from the origin, and the other way round.
+
+**Immutable.** An entry cannot be changed: assigning to or deleting an attribute raises `AttributeError`; `extra` is a `dict` subclass whose writing methods raise `TypeError` (it still serialises with `json.dumps`, compares to a dict and `copy()`s to a plain one); `stack` and `tree` are read-only lists that compare equal to a `list`, and each tree item is read-only. `to_dict()` returns fresh containers the caller can change. `replace(**changes)` returns a standalone entry with some attributes replaced, for a test or an exporter; `add_to_tree` is gone. A view pickles, copies and deep-copies as a standalone entry with the same content; the entries below it are not carried along. The header width of `format_detailed` is an argument (`header_column_width`), not an attribute.
+
+**`lock()` and `unlock()` of a subtree.** Every node the call locks or unlocks records one entry in its own history, with path `()`. That entry reaches only the parents the call does not also lock, as one view each; a parent the call locks records its own entry and gets no view of the descendant's. So a history holds one entry for the call, not one per descendant, and the parents above the node `lock()` was called on hold one view of its entry, with the path to it. A node with a parent outside the locked subtree reaches that parent as one view, like any change to a child. A `TrackedAttr` whole-object `lock()` records its per-attribute entries in its own history only; its parents get the summary entry. `lock(name)` records one entry with path `(name,)`, which reaches the parents with the path in front, and the locked value's entries stay in their own histories. This keeps the replay and path rules: the entry's `path` is the container that was locked, `()` for the node itself, and a lock entry changes no contents.
 
 ## Rationale
 
@@ -39,12 +43,17 @@ Accepted. Most of it is in place (Issues #222 and #223); the storage of forwarde
 - **A flat dictionary with a joined location.** Rejected: `1` and `"1"`, or a key holding the delimiter, cannot be told apart, and `bytes` or `date` keys break the JSON exporters.
 - **Cutting by structure (`reprlib`).** Rejected: it changes the text of ordinary values.
 - **Exact (type-aware) path equality.** Rejected for matching: it would disagree with the container, which treats `1` and `True` as one key.
+- **A full copy of the entry per ancestor (the earlier behaviour).** Rejected: it grew by one entry per level and copied the stack, tree and extra each time.
+- **A view that holds the live containers and looks the path up when read.** Rejected: a later move, rename or unlink would change an old entry, and the history would keep containers alive.
+- **One `lock` entry per locked descendant at every ancestor (the earlier behaviour).** Rejected: `lock()` and `unlock()` of a dict with 1,000 children added 2,002 entries to the parent.
+- **One summary entry that lists the locked descendants.** Rejected: its size would grow with the subtree, and each descendant already records its own entry.
 
 ## Consequences
 
 - Additive now: new attributes, a `path` key in `to_dict()`, a `paths` argument of `FilteredObserver`, values over the limit cut.
 - #223 is breaking: the action of every deletion, `setdefault`, `sort`, `reverse` and a `dict.update` that adds only, and the text of every string value, changed. The migration table is in `CHANGELOG.md`.
-- #224 is breaking and follows this format.
+- #224 is breaking: `extra`, `tree` and `stack` of an entry are read-only and `add_to_tree` is gone; a parent no longer holds one `lock` or `unlock` entry per locked descendant, only one for the call (the migration is in `CHANGELOG.md`). A change at depth *d* stores one entry and *d* small views instead of *d* + 1 full copies.
+- A view reads some attributes through the entry below it, so an entry that the origin's history dropped stays alive as long as an ancestor's view of it.
 - A string value is quoted in the formatted output, and `None` and an empty string are shown.
 
 ## Related Documentation

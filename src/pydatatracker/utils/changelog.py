@@ -46,7 +46,7 @@ import threading
 from collections.abc import Iterable
 from pathlib import Path
 from random import getrandbits
-from typing import Any
+from typing import Any, ClassVar
 
 # 3rd Party
 # Project
@@ -247,19 +247,129 @@ def fix_header(header_name: str) -> str:
     return header_name.replace("_", " ").title()
 
 
+class FrozenList(tuple):
+    """An immutable list: a ``tuple`` that also compares equal to a ``list`` of the same items.
+
+    The ``stack`` and ``tree`` of an entry are one, so what a reader compared with a list before
+    still compares, while nothing can append to or reassign them.
+    """
+
+    __slots__ = ()
+
+    def __eq__(self, other: object) -> bool:
+        """Compare item by item with a ``tuple`` or a ``list``."""
+        if isinstance(other, list):
+            other = tuple(other)
+        return tuple.__eq__(self, other) if isinstance(other, tuple) else NotImplemented
+
+    def __ne__(self, other: object) -> bool:
+        """Return the opposite of ``__eq__``."""
+        result = self.__eq__(other)
+        return result if result is NotImplemented else not result
+
+    __hash__ = tuple.__hash__
+
+    def __repr__(self) -> str:
+        """Show the items as a list."""
+        return repr(list(self))
+
+
+def _read_only(self: Any, *_args: Any, **_kwargs: Any) -> Any:
+    """Refuse a write to a read-only dict."""
+    msg = f"{type(self).__name__} is read-only"
+    raise TypeError(msg)
+
+
+class ReadOnlyDict(dict):
+    """A ``dict`` that cannot be changed: every writing method raises ``TypeError``.
+
+    The ``extra`` of an entry is one. It still is a ``dict``, so ``json.dumps(entry.extra)``,
+    ``entry.extra == {...}`` and ``{**entry.extra}`` work; ``copy()`` returns a plain ``dict``
+    that can be changed.
+    """
+
+    __slots__ = ()
+    __setitem__ = __delitem__ = __ior__ = _read_only
+    clear = pop = popitem = setdefault = update = _read_only
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        """Pickle and copy as a ``ReadOnlyDict`` of the same items."""
+        return (ReadOnlyDict, (dict(self),))
+
+
+_put = object.__setattr__
+_NO_STACK = FrozenList()
+_NO_TREE = FrozenList()
+
+
+def _tree_item(site: tuple[str, bool, str], uuid: str, location: Any) -> ReadOnlyDict:
+    """Return the tree entry of one node: its type, uuid and, when given, its location."""
+    kind, subscript, delimiter = site
+    if location is None:
+        return ReadOnlyDict({"type": kind, "uuid": uuid})
+    formatted = f"[{safe_repr(location)}]" if subscript else f"{delimiter}{location}"
+    return ReadOnlyDict({"type": kind, "uuid": uuid, "location": formatted})
+
+
+def _rebuild_entry(fields: dict[str, Any]) -> "ChangeLogEntry":
+    """Rebuild a standalone entry from ``ChangeLogEntry.__reduce__`` (pickle and copy)."""
+    entry = ChangeLogEntry.__new__(ChangeLogEntry)
+    for name, value in fields.items():
+        _put(entry, name, value)
+    _put(entry, "path", tuple(fields["path"]))
+    _put(entry, "stack", FrozenList(fields["stack"]))
+    _put(entry, "extra", ReadOnlyDict(fields["extra"]))
+    _put(entry, "tree", FrozenList(ReadOnlyDict(item) for item in fields["tree"]))
+    _put(entry, "_site", None)
+    return entry
+
+
 class ChangeLogEntry:
-    ...
     """Represents an entry in the change log for tracking modifications.
 
-    This class is used to create and manage a change log entry, which
-    records detailed information about modifications to data structures. Each
-    entry includes metadata such as timestamps, stack traces, and actor
-    identification, and supports hierarchical relationships between changes.
+    An entry records one change: when it happened, who made it, what it was and where. It is
+    immutable: assigning to an attribute, its ``extra``, ``tree`` or ``stack`` raises, and
+    ``to_dict()`` returns copies a caller can change.
+
+    The container that makes a change creates the entry once. Each ancestor of that container
+    records a light view of it: the same entry data with the ancestor's own ``uuid``,
+    ``tracked_item_uuid``, ``path``, ``tree`` and ``location``. A view computes those from the
+    entry below it when they are first read; what it computes is fixed by the change. Entries
+    pickle and copy as standalone entries with the same content.
 
     """
 
+    __slots__ = (
+        "__weakref__",
+        "_site",
+        "actor",
+        "created_time",
+        "extra",
+        "path",
+        "stack",
+        "tracked_item_uuid",
+        "tree",
+        "truncated",
+        "uuid",
+    )
+
+    #: Width of the header column of ``format_detailed``; pass ``header_column_width`` to change it.
+    header_column_width: ClassVar[int] = 17
+
+    # An entry made by a container shows itself; a view (``_View``) shows the entry below it.
+    _below: "ChangeLogEntry | None" = None
+    _origin: "ChangeLogEntry | None" = None
+
+    uuid: str
+    tracked_item_uuid: str
+    created_time: datetime.datetime
+    actor: str
+    stack: FrozenList
+    extra: ReadOnlyDict
+    path: tuple[Any, ...]
+    tree: FrozenList
     #: True when a rendered value or the location text was cut at ``MAX_RENDERED_LENGTH``.
-    truncated: bool = False
+    truncated: bool
 
     def __init__(
         self,
@@ -282,6 +392,8 @@ class ChangeLogEntry:
                     - path: A tuple of the real keys and indexes from the container that
                       records the entry down to the change; ``()`` is the container itself.
                       It is an attribute of the entry, not part of ``extra``.
+                    - actor: Who made the change; the first frame outside this package
+                      when not given. An attribute of the entry, not part of ``extra``.
                     - type: The type of change (e.g., "update", "add", "remove")
                     - value: The new value associated with the change
                     - location: Where in the data structure the change occurred
@@ -289,23 +401,45 @@ class ChangeLogEntry:
                     - method: The method name that caused the change
 
         """
-        self.uuid = _new_id()
-        self.tracked_item_uuid = item_uuid
-        self.extra = kwargs
-        self.path: tuple[Any, ...] = self.extra.pop("path", ())
-        self.header_column_width = 17
-        self.created_time = _next_timestamp()
-        actor = self.extra.pop("actor", None)
+        kind = type(self)
+        try:
+            _put(self, "__class__", _Building)
+        except TypeError as exc:
+            msg = f"a subclass of ChangeLogEntry must declare __slots__ = (), got {kind.__name__}"
+            raise TypeError(msg) from exc
+        self._init(item_uuid, capture_stack, kwargs, None, kind)
+
+    @staticmethod
+    def _create(
+        item_uuid: str, capture_stack: bool, extra: dict[str, Any], site: Any
+    ) -> "ChangeLogEntry":
+        """Build the entry of a container's change; ``extra`` is used and changed in place."""
+        entry = _Building.__new__(_Building)
+        entry._init(item_uuid, capture_stack, extra, site, ChangeLogEntry)
+        return entry
+
+    def _init(
+        self,
+        item_uuid: str,
+        capture_stack: bool,
+        extra: dict[str, Any],
+        site: Any,
+        kind: type["ChangeLogEntry"],
+    ) -> None:
+        """Fill in an entry that is open to stores, render and bound ``extra``, then close it.
+
+        Capturing the actor and the stack calls ``get_stack`` and ``find_relevant_actor``.
+        """
+        path = extra.pop("path", ())
+        actor = extra.pop("actor", None)
         if capture_stack and actor is None:
-            self.stack = self.get_stack()
-            self.actor = self.find_relevant_actor()
+            stack = FrozenList(self.get_stack())
+            actor = self.find_relevant_actor()
         else:
-            self.stack = []
-            self.actor = actor or ""
-        self.tree: list[Any] = []
+            stack = _NO_STACK
+        truncated = False
         limit = MAX_RENDERED_LENGTH
-        for item in self.extra:
-            content = self.extra[item]
+        for item, content in extra.items():
             if item in DATA_FIELDS:
                 content = str(content) if isinstance(content, Rendered) else safe_repr(content)
             elif isinstance(content, str):
@@ -317,8 +451,128 @@ class ChangeLogEntry:
                 content = safe_repr(content)
             if limit is not None and len(content) > limit:
                 content, _ = bound_text(content, limit)
-                self.truncated = True
-            self.extra[item] = content
+                truncated = True
+            extra[item] = content
+        # Plain stores are much cheaper than ``object.__setattr__`` for each field: the entry
+        # is open to them only while it is built here, before anything else can see it.
+        self.uuid = f"{getrandbits(128):032x}"  # nosec B311  # opaque dedup id
+        self.tracked_item_uuid = item_uuid
+        self.created_time = _next_timestamp()
+        self.actor = actor or ""
+        self.stack = stack
+        self.extra = ReadOnlyDict(extra)
+        self.path = path if type(path) is tuple else tuple(path)
+        self.truncated = truncated
+        self._site = site
+        self.__class__ = kind
+
+    def _view(self, item_uuid: str, location: Any, child_delimiter: str, site: Any) -> Any:
+        """Return this entry as an ancestor sees it.
+
+        The view shares this entry's data. Its own ``uuid``, ``tracked_item_uuid``, ``path``,
+        ``tree`` and ``extra["location"]`` are computed from ``location`` (where this entry's
+        container sits in the ancestor, as it is now), ``child_delimiter`` and ``site`` (the
+        ancestor's type, subscript flag and delimiter) when first read.
+
+        Args:
+            item_uuid: The uuid of the ancestor.
+            location: The key, index or name of this entry's container in the ancestor.
+            child_delimiter: The delimiter of this entry's container.
+            site: ``(type, subscript flag, delimiter)`` of the ancestor.
+
+        Returns:
+            A new entry.
+
+        """
+        view = _View.__new__(_View)
+        _put(view, "uuid", f"{getrandbits(128):032x}")  # nosec B311  # opaque dedup id
+        _put(view, "tracked_item_uuid", item_uuid)
+        _put(view, "_below", self)
+        _put(view, "_origin", self if self._origin is None else self._origin)
+        _put(view, "_loc", location)
+        _put(view, "_cdelim", child_delimiter)
+        _put(view, "_site", site)
+        return view
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        """Refuse to change an entry."""
+        msg = f"{type(self).__name__} is immutable: cannot set {name!r}"
+        raise AttributeError(msg)
+
+    def __delattr__(self, name: str) -> None:
+        """Refuse to change an entry."""
+        msg = f"{type(self).__name__} is immutable: cannot delete {name!r}"
+        raise AttributeError(msg)
+
+    def __getattr__(self, name: str) -> Any:
+        """Compute a view's attribute on first read, then keep it.
+
+        A view takes ``created_time``, ``actor``, ``stack`` and ``truncated`` from the entry
+        it shows, and builds ``extra``, ``path`` and ``tree`` from the chain of views below it.
+        What it builds is complete before it is stored, so a reader never sees a half-built
+        value.
+        """
+        if name[0] == "_":
+            raise AttributeError(name)
+        if name == "tree":
+            value: Any = self._compute_tree()
+        elif self._origin is None:
+            raise AttributeError(name)
+        elif name == "extra":
+            value = self._compute_extra()
+        elif name == "path":
+            value = self._compute_path()
+        elif name in ("created_time", "actor", "stack", "truncated"):
+            value = getattr(self._origin, name)
+        else:
+            raise AttributeError(name)
+        _put(self, name, value)
+        return value
+
+    def _chain(self) -> list["ChangeLogEntry"]:
+        """Return the views from this one down to, not including, the entry that is shown."""
+        views: list[ChangeLogEntry] = []
+        node = self
+        while node._below is not None:
+            views.append(node)
+            node = node._below
+        return views
+
+    def _compute_path(self) -> tuple[Any, ...]:
+        """Return the keys of the views, outermost first, then the path of the entry shown."""
+        views = self._chain()
+        return (*(view._loc for view in views), *self._origin.path)  # type: ignore[union-attr]
+
+    def _compute_tree(self) -> FrozenList:
+        """Return the tree: one item per view, outermost first, then the tree of the entry shown."""
+        origin = self._origin
+        if origin is None:  # an entry made by a container: its own place, or none
+            site = self._site
+            if site is None:
+                return _NO_TREE
+            return FrozenList(
+                (_tree_item(site, self.tracked_item_uuid, self.extra.get("location")),)
+            )
+        items = [
+            _tree_item(view._site, view.tracked_item_uuid, view._loc) for view in self._chain()
+        ]
+        return FrozenList((*items, *origin.tree))
+
+    def _compute_extra(self) -> ReadOnlyDict:
+        """Return the shown entry's extra with ``location`` prefixed by every view's location."""
+        base = self._origin.extra  # type: ignore[union-attr]
+        location: Any = base.get("location", _MISSING)
+        for view in reversed(self._chain()):
+            where = view._loc
+            text = where if type(where) is str else _location_text(where)
+            if location is _MISSING:
+                location = text
+            else:
+                below = location if type(location) is str else _location_text(location)
+                location = f"{text}{view._cdelim}{below}"
+        merged = dict(base)
+        merged["location"] = location
+        return ReadOnlyDict(merged)
 
     def find_relevant_actor(self) -> str:
         """Return the first frame outside this package and the user's ignore list.
@@ -363,25 +617,30 @@ class ChangeLogEntry:
             frame = frame.f_back
         return stack or fallback
 
+    def _shown_extra(self) -> ReadOnlyDict:
+        """Return the extra of the entry this one shows, without building a view's own."""
+        origin = self._origin
+        return self.extra if origin is None else origin.extra
+
     @property
     def action(self) -> str | None:
         """What happened: ``add``, ``update``, ``remove``, ``lock``, ``unlock`` and so on."""
-        return self.extra.get("action")
+        return self._shown_extra().get("action")
 
     @property
     def method(self) -> str | None:
         """The name of the method that made the change; None when the entry carries none."""
-        return self.extra.get("method")
+        return self._shown_extra().get("method")
 
     @property
     def value(self) -> str | None:
         """The new value as rendered text (``extra["value"]``); None when the entry has none."""
-        return self.extra.get("value")
+        return self._shown_extra().get("value")
 
     @property
     def old_value(self) -> str | None:
         """The replaced value as rendered text; None when the entry has none."""
-        return self.extra.get("old_value")
+        return self._shown_extra().get("old_value")
 
     def __repr__(self) -> str:
         """Return a string representation of the ChangeLogEntry.
@@ -436,11 +695,62 @@ class ChangeLogEntry:
         """
         return self.created_time < value.created_time if hasattr(value, "created_time") else False
 
-    def copy(self, new_type: str, new_item_uuid: str) -> "ChangeLogEntry":
-        """Create a copy of this ChangeLogEntry with a new type and UUID.
+    def _standalone_fields(self) -> dict[str, Any]:
+        """Return every attribute, computed, for a standalone entry (pickle, ``copy``)."""
+        return {
+            "uuid": self.uuid,
+            "tracked_item_uuid": self.tracked_item_uuid,
+            "created_time": self.created_time,
+            "actor": self.actor,
+            "stack": self.stack,
+            "extra": self.extra,
+            "path": self.path,
+            "tree": self.tree,
+            "truncated": self.truncated,
+        }
 
-        Creates a new ChangeLogEntry instance with copied metadata but different type
-        and UUID. Maintains the original timestamps, stack traces, and tree structure.
+    def __reduce__(self) -> tuple[Any, ...]:
+        """Pickle and copy as a standalone entry with the same content.
+
+        A view is flattened: the entries below it are not pickled with it.
+        """
+        fields = self._standalone_fields()
+        fields["stack"] = list(fields["stack"])
+        fields["tree"] = [dict(item) for item in fields["tree"]]
+        fields["extra"] = dict(fields["extra"])
+        return (_rebuild_entry, (fields,))
+
+    def replace(self, **changes: Any) -> "ChangeLogEntry":
+        """Return a standalone copy of this entry with some attributes replaced.
+
+        An entry cannot be changed; this is the way to get one that differs, for a test or an
+        exporter. Nothing is recaptured: the stack, actor and times are kept unless replaced.
+
+        Args:
+            **changes: Any of ``uuid``, ``tracked_item_uuid``, ``created_time``, ``actor``,
+                ``stack``, ``extra``, ``path``, ``tree`` and ``truncated``. ``stack`` and
+                ``tree`` take a list, ``extra`` a mapping and ``path`` a tuple.
+
+        Returns:
+            A new entry.
+
+        Raises:
+            TypeError: A name that is not an attribute of an entry.
+
+        """
+        fields = self._standalone_fields()
+        unknown = sorted(set(changes) - set(fields))
+        if unknown:
+            msg = f"replace() got unexpected attributes {unknown}"
+            raise TypeError(msg)
+        fields.update(changes)
+        return _rebuild_entry(fields)
+
+    def copy(self, new_type: str, new_item_uuid: str) -> "ChangeLogEntry":
+        """Create a standalone copy of this ChangeLogEntry with a new type and UUID.
+
+        Creates a new ChangeLogEntry instance with the same metadata but a different type
+        and UUID. Maintains the original timestamps, stack traces, path and tree.
 
         Args:
             new_type: The type to assign to the new entry
@@ -450,25 +760,20 @@ class ChangeLogEntry:
             A new ChangeLogEntry instance with copied data and new identifiers
 
         """
-        extra = self.extra.copy()
+        fields = self._standalone_fields()
+        extra = dict(fields["extra"])
         extra["type"] = new_type
-        # Built without ``__init__``: the values are rendered and bounded already, so they
-        # are neither rendered nor cut a second time.
-        new_log = ChangeLogEntry.__new__(ChangeLogEntry)
-        new_log.uuid = _new_id()
-        new_log.tracked_item_uuid = new_item_uuid
-        new_log.extra = extra
-        new_log.path = self.path
-        new_log.header_column_width = self.header_column_width
-        new_log.created_time = self.created_time
-        new_log.actor = self.actor
-        new_log.stack = list(self.stack)
-        new_log.tree = list(self.tree)
-        if self.truncated:
-            new_log.truncated = True
-        return new_log
+        fields["extra"] = ReadOnlyDict(extra)
+        fields["uuid"] = _new_id()
+        fields["tracked_item_uuid"] = new_item_uuid
+        return _rebuild_entry(fields)
 
-    def format_detailed(self, show_stack: bool = False, data_lines_to_show: int = 10) -> list[str]:
+    def format_detailed(
+        self,
+        show_stack: bool = False,
+        data_lines_to_show: int = 10,
+        header_column_width: int | None = None,
+    ) -> list[str]:
         r"""Generate a detailed formatted representation of the change entry.
 
         Creates a list of formatted strings containing all relevant information about
@@ -477,11 +782,14 @@ class ChangeLogEntry:
         Args:
             show_stack: Whether to include stack trace in output
             data_lines_to_show: Maximum number of lines to show for each data field
+            header_column_width: Width of the header column; ``header_column_width`` of the
+                class (17) when omitted.
 
         Returns:
             List of formatted strings representing the change entry details
 
         """
+        width = self.header_column_width if header_column_width is None else header_column_width
         item_order = [
             "created_time",
             "type",
@@ -500,44 +808,41 @@ class ChangeLogEntry:
         ]
 
         tmsg = [
-            f"{'Change UUID':<{self.header_column_width}} : {self.uuid}",
-            f"{'Object UUID':<{self.header_column_width}} : {self.tracked_item_uuid}",
+            f"{'Change UUID':<{width}} : {self.uuid}",
+            f"{'Object UUID':<{width}} : {self.tracked_item_uuid}",
         ]
 
         for item in item_order:
-            tmsg.extend(self.format_data(item, data_lines_to_show))
+            tmsg.extend(self.format_data(item, data_lines_to_show, width))
 
-        if self.tree:
-            item = self.tree[0]
+        tree = self.tree
+        if tree:
+            item = tree[0]
             tmsg.append(
-                f"{'Tree':<{self.header_column_width}} : {item['type']}({item['uuid']})"
+                f"{'Tree':<{width}} : {item['type']}({item['uuid']})"
                 f"{' ' + item['location'] if 'location' in item else ''}"
             )
             indent = 2
-            for item in self.tree[1:]:
+            for item in tree[1:]:
                 tmsg.append(
-                    f"{'':<{self.header_column_width}} : {' ' * indent}|-> "
+                    f"{'':<{width}} : {' ' * indent}|-> "
                     f"{item['type']}({item['uuid']})"
                     f"{' ' + item['location'] if 'location' in item else ''}"
                 )
                 indent += 4
 
-        if self.extra:
-            for item in self.extra:
+        extra = self.extra
+        if extra:
+            for item in extra:
                 if item in item_order or item == "tree":
                     continue
 
-                tmsg.extend(self.format_data(item, data_lines_to_show))
+                tmsg.extend(self.format_data(item, data_lines_to_show, width))
 
-        if show_stack and self.stack:
-            tmsg.append(f"{'Stack':<{self.header_column_width}} :")
-            tmsg.extend(
-                [
-                    f"{'':<{self.header_column_width}} {line}"
-                    for line in self.stack[-40:]
-                    if line.strip()
-                ]
-            )
+        stack = self.stack
+        if show_stack and stack:
+            tmsg.append(f"{'Stack':<{width}} :")
+            tmsg.extend([f"{'':<{width}} {line}" for line in stack[-40:] if line.strip()])
 
         return tmsg
 
@@ -548,8 +853,9 @@ class ChangeLogEntry:
         ``"1"`` stay different and a key JSON has no type for is a ``{"type", "repr"}``
         object. ``extra["location"]`` goes through the same conversion as a path element; the
         typed ``action``, ``method``, ``value`` and ``old_value`` are in ``extra`` already.
+        Every container in the result is a fresh copy that the caller can change.
         """
-        extra = self.extra.copy()
+        extra = dict(self.extra)
         if "location" in extra:
             extra["location"] = json_safe_key(extra["location"])
         return {
@@ -558,12 +864,14 @@ class ChangeLogEntry:
             "created_time": self.created_time.isoformat(),
             "actor": self.actor,
             "path": [json_safe_key(key) for key in self.path],
-            "stack": self.stack,
-            "tree": self.tree,
+            "stack": list(self.stack),
+            "tree": [dict(item) for item in self.tree],
             "extra": extra,
         }
 
-    def format_data(self, name: str, data_lines_to_show: int) -> list[str]:
+    def format_data(
+        self, name: str, data_lines_to_show: int, header_column_width: int | None = None
+    ) -> list[str]:
         """Format the data for a given attribute or extra metadata.
 
         Retrieves the value of the specified attribute or extra metadata, formats it
@@ -573,22 +881,26 @@ class ChangeLogEntry:
         Args:
             name: The name of the attribute or extra metadata to format.
             data_lines_to_show: Maximum number of lines to show for each data field.
+            header_column_width: Width of the header column; ``header_column_width`` of the
+                class (17) when omitted.
 
         Returns:
             A list of formatted strings representing the data.
 
         """
+        width = self.header_column_width if header_column_width is None else header_column_width
         header = fix_header(name)
+        extra = self.extra
         if name in DATA_FIELDS:
-            if name not in self.extra:
+            if name not in extra:
                 return []
-            return self._format_data_field(header, self.extra[name], data_lines_to_show)
+            return self._format_data_field(header, extra[name], data_lines_to_show, width)
         if name == "location":
-            if name not in self.extra:
+            if name not in extra:
                 return []
-            return [f"{header:<{self.header_column_width}} : {_location_text(self.extra[name])}"]
+            return [f"{header:<{width}} : {_location_text(extra[name])}"]
 
-        data = getattr(self, name, self.extra.get(name, _MISSING))
+        data = getattr(self, name, extra.get(name, _MISSING))
 
         if data is _MISSING:
             return []
@@ -604,11 +916,13 @@ class ChangeLogEntry:
         testdata_string = pprint.pformat(testdata, width=80).splitlines()
 
         if len(testdata_string) == 1:
-            return [f"{header:<{self.header_column_width}} : {testdata}"]
+            return [f"{header:<{width}} : {testdata}"]
 
-        return self._format_lines(header, testdata_string, data_lines_to_show)
+        return self._format_lines(header, testdata_string, data_lines_to_show, width)
 
-    def _format_data_field(self, header: str, text: Any, data_lines_to_show: int) -> list[str]:
+    def _format_data_field(
+        self, header: str, text: Any, data_lines_to_show: int, width: int
+    ) -> list[str]:
         """Format a data field: parsed and pretty-printed, or its raw text when it does not parse.
 
         A string value keeps its quotes, and ``None`` and ``""`` are shown. A text that does not
@@ -624,32 +938,28 @@ class ChangeLogEntry:
                 for line in text.splitlines()
                 for start in range(0, max(len(line), 1), _FORMAT_PIECE_WIDTH)
             ]
-        return self._format_lines(header, lines or [""], data_lines_to_show)
+        return self._format_lines(header, lines or [""], data_lines_to_show, width)
 
-    def _format_lines(self, header: str, lines: list[str], data_lines_to_show: int) -> list[str]:
+    @staticmethod
+    def _format_lines(
+        header: str, lines: list[str], data_lines_to_show: int, width: int
+    ) -> list[str]:
         """Lay out ``lines`` under ``header``, showing at most ``data_lines_to_show`` of them."""
-        tmsg = [f"{header:<{self.header_column_width}} : {lines[0]}"]
-        tmsg.extend(
-            f"{'':<{self.header_column_width}} : {line}" for line in lines[1:data_lines_to_show]
-        )
+        tmsg = [f"{header:<{width}} : {lines[0]}"]
+        tmsg.extend(f"{'':<{width}} : {line}" for line in lines[1:data_lines_to_show])
         if len(lines) > data_lines_to_show:
-            tmsg.append(f"{'':<{self.header_column_width}} : ...")
+            tmsg.append(f"{'':<{width}} : ...")
         return tmsg
 
-    def add_to_tree(self, info: dict[str, str]) -> None:
-        """Add a new entry to the change tree.
 
-        This method inserts a dictionary containing information about a change at
-        the beginning of the tree structure. It allows for the organization of
-        changes in a hierarchical manner, facilitating easy tracking of related
-        changes.
+class _View(ChangeLogEntry):
+    """An entry as an ancestor sees it: the shared entry below plus what differs here."""
 
-        Args:
-            info: A dictionary containing information about the
-                change to be added to the tree.
+    __slots__ = ("_below", "_cdelim", "_loc", "_origin")
 
-        Returns:
-            None
 
-        """
-        self.tree.insert(0, info)
+class _Building(ChangeLogEntry):
+    """An entry while it is being built: ordinary attribute stores are allowed."""
+
+    __slots__ = ()
+    __setattr__ = object.__setattr__  # type: ignore[assignment]

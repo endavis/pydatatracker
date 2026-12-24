@@ -230,3 +230,49 @@ def test_bench_children_depth_mutate_leaf(benchmark: Any, depth: int) -> None:
         leaf["leaf"] = 1
 
     benchmark.pedantic(mutate, setup=setup, rounds=ROUNDS, iterations=1)
+
+
+def _nested_dict_chain(depth: int) -> tuple[TrackedDict, TrackedDict]:
+    """Return the root and the leaf of `depth` dicts under it, every level tracked."""
+    root = TrackedDict(tracking_auto_convert=True)
+    leaf = root
+    for _ in range(depth):
+        leaf["c"] = {}
+        leaf = leaf["c"]
+    return root, leaf
+
+
+def test_nested_chain_forwards_to_every_level() -> None:
+    """The nested-write benchmarks measure nothing unless each level records the write."""
+    root, leaf = _nested_dict_chain(5)
+    before = len(root.tracking_changes())
+    leaf["k"] = 1
+    assert len(root.tracking_changes()) == before + 1
+    assert root.tracking_changes()[-1].path == ("c",) * 5 + ("k",)
+
+
+@pytest.mark.benchmark
+@pytest.mark.parametrize("depth", [0, 1, 5, 10])
+def test_bench_nested_setitem(benchmark: Any, depth: int) -> None:
+    """Benchmark one write at `depth` levels below the root, which forwards to each level."""
+    root, leaf = _nested_dict_chain(depth)
+    counter = iter(range(1_000_000_000))
+
+    def write() -> None:
+        leaf["k"] = next(counter)
+
+    benchmark(write)
+    assert root.tracking_changes()
+
+
+@pytest.mark.benchmark
+@pytest.mark.parametrize("size", SIZES)
+def test_bench_children_dict_lock_unlock(benchmark: Any, size: int) -> None:
+    """Benchmark lock() then unlock() of a dict holding `size` children."""
+    root = _child_dict(size)
+
+    def cycle() -> None:
+        root.lock()
+        root.unlock()
+
+    benchmark(cycle)
