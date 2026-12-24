@@ -591,6 +591,16 @@ def _same_value(old: Any, new: Any) -> bool:
     return isinstance(equal, bool) and equal
 
 
+def _location_text(location: Any) -> str:
+    """Return ``str(location)``, or the ``safe_repr`` placeholder when ``str`` raises."""
+    if type(location) is str:
+        return location
+    try:
+        return str(location)
+    except Exception:
+        return safe_repr(location)
+
+
 class _Delivery:
     """One change entry on its way to a node, its observers and its parents.
 
@@ -1963,10 +1973,10 @@ class TrackBase:
         """Re-home and record a change entry at this node; run no observer.
 
         An entry that came from a linked child is first copied and re-homed under this
-        object: the child's location is added to the tree and prefixed to
-        ``extra["location"]``. An entry from a source that is neither this object nor
-        a current child is dropped: nothing is recorded. The (possibly re-homed) entry
-        is then recorded here, which is a no-op for an entry this object created itself.
+        object: the child's location is added to the tree, prefixed to
+        ``extra["location"]`` and put in front of ``path``. An entry from a source that is neither
+        this object nor a current child is dropped: nothing is recorded. The (possibly re-homed)
+        entry is then recorded here, which is a no-op for an entry this object created itself.
 
         Args:
             change_log_entry: The entry this node was given.
@@ -1983,13 +1993,16 @@ class TrackBase:
             child = self._tracking_child_tracked_items[change_log_entry.tracked_item_uuid]
             location = self._tracking_child_location(child)
             new_change = change_log_entry.copy(change_log_entry.extra["type"], self._tracking_uuid)
+            new_change.path = (location, *change_log_entry.path)
             new_change.add_to_tree(self._tracking_format_tree_location(location))
+            text = location if type(location) is str else _location_text(location)
             if "location" in new_change.extra:
-                new_change.extra["location"] = (
-                    f"{location}{child['item']._tracking_delimiter}{new_change.extra['location']}"
-                )
+                below = new_change.extra["location"]
+                if type(below) is not str:
+                    below = _location_text(below)
+                new_change.extra["location"] = f"{text}{child['item']._tracking_delimiter}{below}"
             else:
-                new_change.extra["location"] = f"{location}"
+                new_change.extra["location"] = text
             change_log_entry = new_change
 
         self._tracking_record_change(change_log_entry)
@@ -2099,9 +2112,15 @@ class TrackBase:
             kwargs["type"] = self._tracking_is_trackable(self)
         if "actor" not in kwargs:
             kwargs["actor"] = current_actor.get()
+        # The real key or index of a single-place change; a call that changes several
+        # places (or the container as a whole) passes its own ``path``.
+        path = kwargs.pop("path", None)
+        if path is None:
+            path = (kwargs["location"],) if "location" in kwargs else ()
         change_log_entry = ChangeLogEntry(
             self._tracking_uuid,
             capture_stack=self._tracking_capture_stack,
+            path=path,
             **kwargs,
         )
         change_log_entry.add_to_tree(
@@ -2157,7 +2176,7 @@ class TrackBase:
         if location is None:
             return {"type": self._tracking_is_trackable(self), "uuid": self._tracking_uuid}
         formatted = (
-            f"[{location!r}]"
+            f"[{safe_repr(location)}]"
             if self._tracking_subscript_locations
             else f"{self._tracking_delimiter}{location}"
         )

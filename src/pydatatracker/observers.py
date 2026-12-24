@@ -8,7 +8,7 @@ import json
 import logging
 import threading
 from collections import deque
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from importlib import import_module
 from pathlib import Path
 from typing import Any
@@ -78,7 +78,15 @@ class ChangeCollector:
 
 
 class FilteredObserver:
-    """Wraps another observer, only forwarding matching changes."""
+    """Wraps another observer, only forwarding matching changes.
+
+    ``actions`` and ``locations`` match as before. ``paths`` is a list of paths, each a
+    sequence of real keys and indexes (a list, when it comes from a JSON config); an entry
+    matches when its ``path`` starts with one of them, so ``["config"]`` matches every
+    change under that key, ``["config", 1]`` the change to index 1 of it and ``[]`` any
+    entry. Keys are compared with ``==``, as a dict compares them, so ``1``, ``1.0`` and
+    ``True`` are the same key. When several filters are given, an entry must match all.
+    """
 
     def __init__(
         self,
@@ -86,10 +94,12 @@ class FilteredObserver:
         *,
         actions: Iterable[str] | None = None,
         locations: Iterable[str] | None = None,
+        paths: Iterable[Sequence[Any]] | None = None,
     ) -> None:
         self.observer = observer
         self.actions = set(actions or [])
         self.locations = set(locations or [])
+        self.paths: list[tuple[Any, ...]] = [tuple(path) for path in paths or []]
 
     def __call__(self, change: ChangeLogEntry) -> Any:
         if self.actions and change.extra.get("action") not in self.actions:
@@ -97,6 +107,10 @@ class FilteredObserver:
         location = change.extra.get("location")
         if self.locations and location not in self.locations:
             return
+        if self.paths:
+            entry_path = change.path
+            if not any(entry_path[: len(wanted)] == wanted for wanted in self.paths):
+                return
         return self.observer(change)
 
 
@@ -105,10 +119,11 @@ def filtered_observer(
     *,
     actions: Iterable[str] | None = None,
     locations: Iterable[str] | None = None,
+    paths: Iterable[Sequence[Any]] | None = None,
 ) -> FilteredObserver:
     """Create a FilteredObserver wrapping ``observer``."""
 
-    return FilteredObserver(observer, actions=actions, locations=locations)
+    return FilteredObserver(observer, actions=actions, locations=locations, paths=paths)
 
 
 def logging_observer(logger: logging.Logger | None = None) -> Callable[[ChangeLogEntry], None]:

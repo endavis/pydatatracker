@@ -104,6 +104,7 @@ nav:
       - Installation: getting-started/installation.md
   - Usage:
       - Basics: usage/basics.md
+      - Change entries: usage/change-entries.md
       - Debugging & Observability: usage/debugging.md
       - Performance: usage/performance.md
       - Threading: usage/threading.md
@@ -148,6 +149,7 @@ nav:
       - ADR-0002 Copy semantics: decisions/0002-copies-of-tracked-containers-are-independent-tracked-objects-with-fresh-history.md
       - ADR-0003 Linking merges tree locks: decisions/0003-linking-a-tracked-container-merges-tree-locks.md
       - ADR-0004 Shared option set: decisions/0004-tracked-containers-share-one-keyword-only-option-set.md
+      - ADR-0005 Change entries have one structured format: decisions/0005-change-entries-have-one-structured-format.md
       - ADR-9001 uv: decisions/9001-use-uv-for-package-management.md
       - ADR-9002 doit: decisions/9002-use-doit-for-task-automation.md
       - ADR-9003 ruff: decisions/9003-use-ruff-for-linting-and-formatting.md

@@ -527,6 +527,7 @@ class TrackedAttr(TrackBase):
                 self._tracking_create_change_locked,
                 action="lock",
                 method="_tracking_lock_attribute",
+                path=(attribute_name,),
                 attribute_name=attribute_name,
                 attribute_locked=self._tracking_is_locked_attribute(attribute_name),
             )
@@ -577,6 +578,7 @@ class TrackedAttr(TrackBase):
                 partial(
                     self._tracking_create_change_locked,
                     action="unlock",
+                    path=(attribute_name,),
                     attribute_name=attribute_name,
                     attribute_locked=self._tracking_is_locked_attribute(attribute_name),
                 )

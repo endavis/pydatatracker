@@ -284,6 +284,7 @@ class TrackedList(TrackBase, list):
         ctx["action"] = "update"
         ctx["value"] = converted
         ctx["location"] = repr(index)
+        ctx["path"] = ()
 
     @check_lock
     @track_changes
@@ -320,6 +321,7 @@ class TrackedList(TrackBase, list):
             ctx["action"] = "update"
             ctx["value"] = old_items
             ctx["location"] = repr(index)
+            ctx["path"] = ()
             return
 
         index = _normalize_index(index)
@@ -407,6 +409,7 @@ class TrackedList(TrackBase, list):
         ctx["action"] = "add"
         ctx["value"] = new_data
         ctx["location"] = location
+        ctx["path"] = ()
 
     def __iadd__(self, other: Iterable) -> Self:  # type: ignore[misc]
         """Extend the list in place (``+=``) through :meth:`extend`.
@@ -471,6 +474,7 @@ class TrackedList(TrackBase, list):
             ctx["action"] = "add"
             ctx["value"] = list(list.__iter__(self))[len(old_items) :]
             ctx["location"] = ",".join(str(i) for i in range(len(old_items), len(self)))
+            ctx["path"] = ()
         ctx["multiplier"] = count
         return self
 
@@ -643,6 +647,7 @@ class TrackedList(TrackBase, list):
         ctx["action"] = "update"
         ctx["value"] = order
         ctx["location"] = ",".join(str(i) for i in range(len(order)))
+        ctx["path"] = ()
 
     @check_lock
     @track_changes

@@ -57,6 +57,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   change and every earlier one stay stored and recorded at every parent, and no further observer
   is called. Migration: bound an observer that changes its own tree by a condition.
 
+### Added
+
+- `ChangeLogEntry` has typed `action`, `method`, `path`, `value` and `old_value`. `path` is a tuple
+  of the real keys and indexes from the recording container down to the change, so key `1` and key
+  `"1"` differ; `extra` is unchanged. `FilteredObserver` takes `paths=` (a prefix match, a list in a
+  JSON config). `to_dict()` gains `path` and always serialises to JSON: a key such as `bytes`,
+  `date` or `frozenset` is exported as `{"type", "repr"}` instead of raising from the write.
+  Rendered values longer than `MAX_RENDERED_LENGTH` (100,000 characters) are cut and end in
+  `...<truncated N more characters>`. See [What a change entry contains](docs/usage/change-entries.md)
+  and ADR-0005 (#222).
+
 ### Changed
 
 - Containers now share their tree lock through a group that is merged with one pointer, so the
