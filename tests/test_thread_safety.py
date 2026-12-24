@@ -661,6 +661,15 @@ def test_waiters_recheck_their_lock_after_a_merge() -> None:
     b.tracking_add_observer(_block)
     results: list[BaseException] = []
 
+    def recording(target: Callable[[], None]) -> Callable[[], None]:
+        def _runner() -> None:
+            try:
+                target()
+            except BaseException as exc:
+                results.append(exc)
+
+        return _runner
+
     def holder() -> None:
         b["w"] = 0
 
@@ -670,11 +679,11 @@ def test_waiters_recheck_their_lock_after_a_merge() -> None:
     def writer() -> None:
         b["z"] = 1
 
-    threads = [threading.Thread(target=t, daemon=True) for t in (holder,)]
+    threads = [threading.Thread(target=recording(holder), daemon=True)]
     threads[0].start()
     assert entered.wait(timeout=20)
     for target in (linker, writer):
-        thread = threading.Thread(target=target, daemon=True)
+        thread = threading.Thread(target=recording(target), daemon=True)
         thread.start()
         threads.append(thread)
     release.set()
