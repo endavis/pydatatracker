@@ -99,12 +99,11 @@ This holds for attributes declared in `tracking_fields` and for those added with
 ## Matching on a path
 
 ```python
+from pydatatracker import TrackedDict
 from pydatatracker.observers import FilteredObserver
 
 seen = []
 observer = FilteredObserver(seen.append, paths=[("config", "db")])  # everything under config -> db
-
-from pydatatracker import TrackedDict
 
 root = TrackedDict({"config": {"db": {}, "log": {}}}, tracking_auto_convert=True)
 root.tracking_add_observer(observer)

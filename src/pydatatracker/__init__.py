@@ -22,8 +22,7 @@ Key Components:
 Features:
     - Containers nest; a change in a child is recorded at every parent with its path.
     - ``tracking_lock()`` and ``tracking_unlock()`` refuse changes to a tree.
-    - History is opt-in extra detail (snapshots, stack capture) and can be capped with
-      ``tracking_max_changes``.
+    - Snapshots and stack capture are opt-in, and ``tracking_max_changes`` caps the history.
     - Copies and pickles are independent tracked objects with fresh history.
     - One tree is safe to mutate from several threads.
 

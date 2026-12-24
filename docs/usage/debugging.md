@@ -74,6 +74,7 @@ assert collector.as_list()[-1].extra["action"] == "update"
 ```
 
 ### Telemetry observer
+
 `telemetry_observer()` with no argument needs the third-party `prometheus_client` package, which
 this package does not install and does not declare as a dependency: install it yourself
 (`pip install prometheus-client`) or pass your own counter.

@@ -438,9 +438,9 @@ change it.
 
 ### Deeply nested input
 
-Auto-convert, writes, `tracking_lock()`, `tracking_unlock()` and `copy()` do not use a Python stack frame per level of
-nesting, so they are no longer limited to about 140 levels. Two costs grow with depth: the `init` entry of each container holds the
-`repr` of its input, so converting a structure of N levels costs about N squared in time (turn off
+Auto-convert, writes, `tracking_lock()`, `tracking_unlock()` and `copy()` do not use a Python stack
+frame per level of nesting, so they are no longer limited to about 140 levels. Two costs grow with
+depth: the `init` entry of each container holds the `repr` of its input, so converting a structure of N levels costs about N squared in time (turn off
 the entries with `tracking_record_init=False` for very deep input), and a write at the deepest node
 of N levels records one entry in each of its N ancestors. A hook whose result is another container
 with an overridden hook converts one level per call and so is limited by the recursion limit.
