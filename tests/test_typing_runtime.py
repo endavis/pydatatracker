@@ -32,6 +32,12 @@ class Box[T](TrackedList[T]):
     """A subclass that stays generic."""
 
 
+def _mro_names(cls: type) -> list[str]:
+    """The names in ``cls.__mro__`` without the private mixins ``TrackBase`` is built of."""
+    private = {"_Members"} | {k.__name__ for k in TrackBase.__bases__}
+    return [klass.__name__ for klass in cls.__mro__ if klass.__name__ not in private]
+
+
 def _make(cls: type, alias: bool) -> TrackBase:
     """Build ``cls`` empty, through its subscripted form when ``alias`` is true."""
     if cls is TrackedList:
@@ -43,7 +49,7 @@ def _make(cls: type, alias: bool) -> TrackBase:
     ("cls", "builtin"), [(TrackedList, list), (TrackedDict, dict)], ids=["list", "dict"]
 )
 def test_mro_gains_only_generic(cls: type, builtin: type) -> None:
-    names = [klass.__name__ for klass in cls.__mro__]
+    names = _mro_names(cls)
     assert names == [cls.__name__, "TrackBase", builtin.__name__, "Generic", "object"]
     assert cls.__mro__.index(builtin) < cls.__mro__.index(typing.Generic)
 
@@ -146,7 +152,7 @@ def test_subclass_without_parameters() -> None:
 def test_subclass_with_parameters() -> None:
     ints = Ints([1, 2])
     counts = Counts(a=1)
-    assert [klass.__name__ for klass in Ints.__mro__] == [
+    assert _mro_names(Ints) == [
         "Ints",
         "TrackedList",
         "TrackBase",

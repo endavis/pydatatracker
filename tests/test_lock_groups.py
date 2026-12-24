@@ -10,9 +10,9 @@ from typing import Any, ClassVar
 import pytest
 
 from pydatatracker import TrackedAttr, TrackedDict, TrackedList
+from pydatatracker.types._locks import _acquire_node_lock
 from pydatatracker.types._trackbase import (
     TrackBase,
-    _acquire_node_lock,
     _lock_owned,
     _LockGroup,
 )

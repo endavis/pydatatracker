@@ -67,7 +67,7 @@ event from growing exponentially. One observer making any number of changes in r
 event is not limited. Past a limit the change is still stored and recorded, at every parent too,
 but no observer is called for it or for the entries still waiting; the outermost call raises a
 `RecursionError` saying that observers keep changing the tree, the lock is released and the next
-call works. Both constants are in `pydatatracker.types._trackbase`.
+call works. Both constants are in `pydatatracker.types._pipeline`.
 
 In-place operators (`list += x`, `list *= n`, `dict |= x`) and slice assignment or
 deletion on a `TrackedList` are tracked and respect `tracking_lock()`. A slice change is one entry
