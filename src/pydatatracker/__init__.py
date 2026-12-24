@@ -4,35 +4,33 @@
 # File Description: a "package" to manage records
 #
 # By: Bast
-"""Module for monitoring and managing attributes with tracking capabilities.
+"""Change tracking for Python data: tracked containers, change entries and observers.
 
-This module provides the `TrackedAttr` class, which allows for the tracking
-of changes to attributes and the management of relationships between tracked
-attributes and their children. It includes methods for locking and unlocking
-attributes, notifying observers of changes, and maintaining a history of
-original values, making it a valuable tool for monitoring state changes in
-an application.
+The package wraps ``dict``, ``list`` and object attributes so that every change is recorded
+as an immutable ``ChangeLogEntry`` and delivered to observers, in the container that made it and
+in every parent it is nested in.
 
 Key Components:
-    - TrackedAttr: A class that extends TrackBase to monitor attribute changes.
-    - Methods for adding, locking, unlocking, and notifying changes to attributes.
-    - Utility methods for handling attribute changes, conversions, and tracking.
+    - ``TrackedDict`` and ``TrackedList``: a ``dict`` and a ``list`` that record each change.
+    - ``TrackedAttr``: a base class that monitors attribute assignment, declared in
+      ``tracking_fields`` or added with ``tracking_add_attribute_to_monitor``.
+    - ``ChangeLogEntry``: one recorded change (action, path, value, actor, tree, ...).
+    - ``ChangeCollector`` and the other observers in ``pydatatracker.observers``, and the
+      exporters in ``pydatatracker.exporters``.
+    - ``tracking_actor`` and ``add_to_ignore_in_stack``: say who made a change.
 
 Features:
-    - Automatic conversion of tracked attribute values.
-    - Management of parent-child relationships for tracked attributes.
-    - Notification system for observers when attribute changes occur.
-    - Locking mechanism to prevent modifications to specific attributes.
-    - Comprehensive logging of attribute changes and original values.
+    - Containers nest; a change in a child is recorded at every parent with its path.
+    - ``tracking_lock()`` and ``tracking_unlock()`` refuse changes to a tree.
+    - Snapshots and stack capture are opt-in, and ``tracking_max_changes`` caps the history.
+    - Copies and pickles are independent tracked objects with fresh history.
+    - One tree is safe to mutate from several threads.
 
 Usage:
-    - Instantiate TrackedAttr to create an object that tracks attribute changes.
-    - Use `tracking_add_attribute_to_monitor` to start monitoring specific attributes.
-    - Lock and unlock attributes using `lock` and `unlock` methods.
-    - Access original values and change logs through provided methods.
-
-Classes:
-    - `TrackedAttr`: Represents a class that can track attribute changes.
+    - ``TrackedDict()["key"] = value`` records an entry; read it with
+      ``tracking_last_change()``, ``tracking_changes()`` or ``tracking_changes_since()``.
+    - Register an observer with ``tracking_add_observer``.
+    - See the usage guide in the documentation for the details.
 """
 
 from ._version import __version__

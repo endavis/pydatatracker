@@ -18,7 +18,7 @@ payload = TrackedDict()
 with tracking_actor("importer"):
     payload["status"] = "ready"
 
-print(payload.tracking_last_change().actor)  # importer
+assert payload.tracking_last_change().actor == "importer"
 ```
 
 ## Enable snapshots and stack traces when needed
@@ -29,12 +29,15 @@ payload = TrackedDict(
 )
 payload["status"] = "ready"
 change = payload.tracking_last_change()
-print(change.extra["data_pre_change"], change.stack)
+assert change.extra["data_pre_change"] == "{}"
+assert change.extra["data_post_change"] == "{'status': 'ready'}"
+assert change.stack and change.actor
 ```
 
-With no explicit actor, the actor is the first frame outside the package (and outside the ignore
-list below), and `stack` holds up to 25 frames outside the package, so the library's own frames
-neither appear nor use up the budget. A caller's file is recognised by its path, not by its name:
+Frames are inspected only with `tracking_capture_stack=True`; without it no frame is read and the
+actor is `""` unless `tracking_actor` set one. With stack capture on and no explicit actor, the actor
+is the first frame outside the package (and outside the ignore list below), and `stack` holds up to 25
+frames outside the package, so the library's own frames neither appear nor use up the budget. A caller's file is recognised by its path, not by its name:
 a file that merely has `pydatatracker` in its path is a caller. If every frame is inside the
 package, the unfiltered frames are recorded instead.
 
@@ -65,16 +68,53 @@ from pydatatracker import ChangeCollector
 collector = ChangeCollector()
 payload.tracking_add_observer(collector)
 
-payload["status"] = "ready"
-print(collector.as_list())
+payload["status"] = "done"
+assert collector.as_list()[-1].extra["location"] == "status"
+assert collector.as_list()[-1].extra["action"] == "update"
 ```
 
 ### Telemetry observer
+
+`telemetry_observer()` with no argument needs the third-party `prometheus_client` package, which
+this package does not install and does not declare as a dependency: install it yourself
+(`pip install prometheus-client`) or pass your own counter.
+
+<!-- doc-example-skip: needs prometheus_client, which is not a dependency of this package -->
 ```python
 from pydatatracker.observers import telemetry_observer
 
 payload.tracking_add_observer(telemetry_observer())
 payload["status"] = "ready"
+```
+
+With your own counter, anything with `labels(action=...)` returning an object with `inc()` works, so
+no extra package is needed:
+
+```python
+from pydatatracker.observers import telemetry_observer
+
+
+class Counter:
+    def __init__(self):
+        self.counts = {}
+
+    def labels(self, action):
+        self.counts.setdefault(action, 0)
+        return Increment(self.counts, action)
+
+
+class Increment:
+    def __init__(self, counts, action):
+        self.counts, self.action = counts, action
+
+    def inc(self):
+        self.counts[self.action] += 1
+
+
+counter = Counter()
+payload.tracking_add_observer(telemetry_observer(counter))
+payload["status"] = "again"
+assert counter.counts == {"update": 1}
 ```
 
 ### Log observer
@@ -95,10 +135,12 @@ import json
 from pathlib import Path
 
 def json_observer(change):
-    Path("changes.jsonl").write_text(json.dumps(change.extra) + "\n", append=True)
+    with Path("changes.jsonl").open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(change.extra) + "\n")
 
 payload.tracking_add_observer(json_observer)
-payload["status"] = "ready"
+payload["status"] = "archived"
+assert json.loads(Path("changes.jsonl").read_text(encoding="utf-8"))["action"] == "update"
 ```
 
 ## Export change history per request
@@ -117,7 +159,7 @@ recent = payload.tracking_changes_since(latest.created_time)
 
 ## Benchmarking observability costs
 
-Run `just benchmark` to quantify how actors, snapshots, and stack capture affect throughput. Compare modes before enabling diagnostic knobs in production.
+Run `uv run python scripts/benchmark.py` to quantify how actors, snapshots, and stack capture affect throughput. Compare modes before enabling diagnostic knobs in production.
 
 ## Async observers
 Use `async_queue_observer` to forward change dictionaries into an `asyncio.Queue` while continuing to operate in synchronous contexts.
@@ -126,7 +168,7 @@ one it raises a `RuntimeError` before creating any coroutine, after the mutation
 Mutate from inside the loop, or use a plain `queue.Queue`.
 
 ## CLI utilities
-Use `scripts/cli.py` (or `just cli`) to emit serialized changes from a demo session or show JSONL logs via `show`.
+Use `scripts/cli.py` (`uv run python scripts/cli.py demo`) to emit serialized changes from a demo session or show JSONL logs via `show`.
 
 ## Export pipelines
 Combine observers with exporters (e.g., `JsonLinesExporter`, `HttpExporter`) to persist changes outside of your process.

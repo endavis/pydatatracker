@@ -23,8 +23,8 @@ payload = TrackedDict()
 payload["status"] = "ready"
 payload["status"] = "done"
 
-print(payload.tracking_last_change().action)
-print(len(payload.tracking_changes()))
+assert payload.tracking_last_change().action == "update"
+assert len(payload.tracking_changes()) == 3  # init, add, update
 ```
 
 `TrackedDict`, `TrackedList` and `TrackedAttr` can be nested; changes to children are
@@ -97,6 +97,48 @@ but only after every node in the tree is locked or unlocked and every `lock` or 
 entry is recorded, before the first observer runs. One failure is raised as is; several
 are raised together as an `ExceptionGroup`. A child shared by two parents is locked, and logged, once.
 
+### A failed batch changes nothing
+
+`update`, `|=`, `extend` and `+=` are all-or-nothing. When one fails part way (a malformed pair, a
+generator that raises, a `tracking_convert_item` hook that rejects a value, a locked container), the
+container keeps its old contents and records no entry, where the builtin would already have stored the
+items before the failure. A plain `dict.update([("q", 1), ("r",)])` leaves `q` set and raises; the
+tracked dict raises with nothing set. Slice assignment behaves as the builtin does: both read the
+whole right-hand side first, so a failure stores nothing.
+
+```python
+from pydatatracker import TrackedDict, TrackedList
+
+plain = {}
+try:
+    plain.update([("q", 1), ("r",)])
+except ValueError:
+    pass
+assert plain == {"q": 1}  # the builtin applied the first pair
+
+tracked = TrackedDict()
+try:
+    tracked.update([("q", 1), ("r",)])
+except ValueError:
+    pass
+assert tracked == {}
+assert [entry.action for entry in tracked.tracking_changes()] == ["init"]
+
+
+def two_then_fail():
+    yield 1
+    yield 2
+    raise ValueError("stopped")
+
+
+items = TrackedList()
+try:
+    items.extend(two_then_fail())
+except ValueError:
+    pass
+assert items == []
+```
+
 ### Storing an already-tracked container
 
 A `TrackedDict`, `TrackedList` or `TrackedAttr` built elsewhere and stored into a tracked
@@ -109,7 +151,9 @@ whatever `tracking_auto_convert` is set to.
 parent = TrackedDict()
 child = TrackedDict({"x": 0})
 parent["c"] = child
-child["x"] = 1  # parent records an entry at "c:x"
+child["x"] = 1
+assert parent.tracking_last_change().extra["location"] == "c:x"  # recorded at the parent
+assert parent.tracking_last_change().path == ("c", "x")
 ```
 
 - **Several parents.** A child can be stored in more than one container. Each forwards the
@@ -156,7 +200,7 @@ tracked = TrackedDict()
 with tracking_actor("provisioner"):
     tracked["status"] = "ready"
 
-print(tracked.tracking_changes()[-1].actor)  # => provisioner
+assert tracked.tracking_changes()[-1].actor == "provisioner"
 ```
 
 Snapshots (`tracking_capture_snapshots=True`), stack capture (`tracking_capture_stack=True`),
@@ -169,11 +213,15 @@ Each tracked object exposes `tracking_changes()`, `tracking_last_change()`, and 
 callers can inspect audit history without dipping into private attributes:
 
 ```python
+first_change = tracked.tracking_last_change()
+tracked["state"] = "running"
 changes = tracked.tracking_changes_since(first_change)
-print([entry.extra["location"] for entry in changes])
+# the bound is inclusive: the entry passed in comes back too
+assert [entry.extra["location"] for entry in changes] == ["status", "state"]
 ```
 
-`tracking_changes_since(...)` also accepts a datetime; a naive datetime is interpreted as local time.
+`tracking_changes_since(...)` returns the entries made at or after the given entry or datetime, so the
+entry itself is included. It also accepts a datetime; a naive datetime is interpreted as local time.
 
 ### Sort and reverse entries
 
@@ -183,10 +231,14 @@ print([entry.extra["location"] for entry in changes])
 A sort or reverse that leaves the order unchanged records nothing.
 
 ```python
+from pydatatracker import TrackedList
+
 tracked = TrackedList(["c", "a", "b"])
 tracked.sort()
 entry = tracked.tracking_last_change()
-# entry.action == "reorder"; entry.extra["value"] == "[1, 2, 0]"; entry.extra["location"] == "0,1,2"
+assert entry.action == "reorder"
+assert entry.extra["value"] == "[1, 2, 0]"
+assert entry.extra["location"] == "0,1,2"
 ```
 
 Equal items keep their relative order, as in `list.sort`.
@@ -197,6 +249,8 @@ By default every change is kept, so a long-running process grows without limit. 
 `tracking_max_changes` to keep only the newest entries:
 
 ```python
+from pydatatracker import TrackedList
+
 items = TrackedList(tracking_max_changes=100)
 for i in range(10_000):
     items.append(i)
@@ -277,6 +331,9 @@ are monitored from their first assignment without a `start monitoring` entry, so
 object logs nothing; later assignments record `update` entries.
 
 ```python
+from pydatatracker import TrackedAttr
+
+
 class Account(TrackedAttr):
     tracking_fields = ("owner", "balance")
 
@@ -287,7 +344,8 @@ class Account(TrackedAttr):
 
 account = Account()
 assert account.tracking_changes() == []
-account.balance = 5  # records an "update" entry
+account.balance = 5
+assert account.tracking_last_change().action == "update"
 ```
 
 Declared fields are combined across subclasses (parent fields first). Classes that declare
@@ -363,7 +421,8 @@ class RecordList(TrackedList):
 
 
 records = RecordList()
-records.append("hello")  # stored as TrackedDict({"text": "hello"})
+records.append("hello")
+assert isinstance(records[0], TrackedDict) and records[0]["text"] == "hello"
 ```
 
 A new tracked result is linked as a child, so its changes are forwarded to the container, and so is
@@ -379,9 +438,9 @@ change it.
 
 ### Deeply nested input
 
-Auto-convert, writes, `lock()`, `unlock()` and `copy()` do not use a Python stack frame per level of
-nesting, so they are no longer limited to about 140 levels. Two costs grow with depth: the `init` entry of each container holds the
-`repr` of its input, so converting a structure of N levels costs about N squared in time (turn off
+Auto-convert, writes, `tracking_lock()`, `tracking_unlock()` and `copy()` do not use a Python stack
+frame per level of nesting, so they are no longer limited to about 140 levels. Two costs grow with
+depth: the `init` entry of each container holds the `repr` of its input, so converting a structure of N levels costs about N squared in time (turn off
 the entries with `tracking_record_init=False` for very deep input), and a write at the deepest node
 of N levels records one entry in each of its N ancestors. A hook whose result is another container
 with an overridden hook converts one level per call and so is limited by the recursion limit.
@@ -442,7 +501,7 @@ collector = ChangeCollector()
 tracked.tracking_add_observer(collector)
 tracked["mode"] = "debug"
 
-print(collector.as_list()[-1].extra["location"])  # mode
+assert collector.as_list()[-1].extra["location"] == "mode"
 ```
 
 Observers are held strongly by default. Pass `weak=True` to `tracking_add_observer` to hold

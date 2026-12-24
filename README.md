@@ -35,8 +35,9 @@ payload.tracking_add_observer(collector)
 with tracking_actor("importer"):
     payload["status"] = "ready"
 
-print(payload.tracking_last_change().actor)  # importer
-print(collector.as_list()[-1].to_dict())
+assert payload.tracking_last_change().actor == "importer"
+record = collector.as_list()[-1].to_dict()
+assert record["extra"]["action"] == "add" and record["path"] == ["status"]
 ```
 
 See the [Usage Guide](docs/usage/basics.md) for history inspection, observers and exporters, and

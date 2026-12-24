@@ -19,7 +19,7 @@ tags:
 
 - `pydatatracker.types._trackbase.TrackBase`: shared behaviors for locking,
   observer coordination, and change log orchestration.
-- `pydatatracker.types.trackedlist.TrackedList` / `trackedict.TrackedDict`:
+- `pydatatracker.types.trackedlist.TrackedList` / `trackeddict.TrackedDict`:
   public containers surfaced to client code.
 - `pydatatracker.utils.changelog.ChangeLogEntry`: serializable audit records that tie
   into future persistence layers.
@@ -50,5 +50,5 @@ All three container types share one keyword-only option set (see [Constructor op
 - `tracking_capture_stack`: opt-in stack/actor inference for debugging
 - `tracking_max_changes`: opt-in cap on stored change entries (`collections.deque(maxlen=...)`); inherited from `tracking_parent`, default unbounded
 - `tracking_actor` context manager: sets the actor stored on each ChangeLogEntry without stack inspection
-- Shallow frame inspection only runs when both snapshot and stack capture are disabled
-- Consumers should rely on `last_change()` and `changes_since()` when inspecting history.
+- Frame inspection (the stack and the inferred actor) only runs when `tracking_capture_stack` is on and no actor was set with `tracking_actor`; otherwise no frame is read
+- Consumers should rely on `tracking_last_change()` and `tracking_changes_since()` when inspecting history.

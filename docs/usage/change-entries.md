@@ -99,9 +99,17 @@ This holds for attributes declared in `tracking_fields` and for those added with
 ## Matching on a path
 
 ```python
+from pydatatracker import TrackedDict
 from pydatatracker.observers import FilteredObserver
 
-FilteredObserver(print, paths=[("config", "db")])  # everything under config -> db
+seen = []
+observer = FilteredObserver(seen.append, paths=[("config", "db")])  # everything under config -> db
+
+root = TrackedDict({"config": {"db": {}, "log": {}}}, tracking_auto_convert=True)
+root.tracking_add_observer(observer)
+root["config"]["db"]["host"] = "localhost"
+root["config"]["log"]["level"] = "info"
+assert [entry.path for entry in seen] == [("config", "db", "host")]
 ```
 
 An entry matches when its `path` starts with one of the given paths. From a JSON config a path is a list: `{"type": "filtered", "options": {"paths": [["config", 1]]}, ...}`. `actions` and `locations` work as before; when several filters are given an entry must match all of them.
