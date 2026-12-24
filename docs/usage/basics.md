@@ -126,7 +126,11 @@ child["x"] = 1  # parent records an entry at "c:x"
   still locks it. `unlock()` on the child itself raises `RuntimeError` while any parent locks it. For a `TrackedAttr` parent, locking the attribute that holds the child counts.
 - **Thread locks.** Linking merges the two trees onto one lock group; see [Threading](threading.md).
 - **Cycles.** A value that would close a cycle (the container itself, or anything that already
-  holds the container below it) is stored but not linked, so it does not forward.
+  holds the container below it) is stored but not linked, so it does not forward. It waits as an
+  unlinked occurrence, and is linked as soon as a removal anywhere in the tree breaks the cycle,
+  with the count of occurrences it has then; a container never links itself. A deep copy or
+  pickle of a structure holding a waiting value keeps that value unlinked in the copy, even after
+  the copy's cycle is broken (a shallow copy never links its contents either).
 - **Unlinking.** Removing or overwriting the child unlinks it from that parent. A child left
   with no parent keeps sharing the lock of the tree it left; `copy()` gives an independent one.
 
@@ -330,6 +334,26 @@ a value that is already tracked and returned unchanged (see
 insert is rejected and the container (contents, change log and child links) is left unchanged,
 including for batch inserts such as `extend` and `update`. Construction calls the hook inside
 `TrackBase.__init__`, so set any state the hook needs before calling `super().__init__()`.
+
+Each value gets exactly one hook call, in depth-first order. A hook that calls the default conversion
+through `super()` gets a complete child, with its own values already converted, and may read or
+change it.
+
+### Deeply nested input
+
+Auto-convert, writes, `lock()`, `unlock()` and `copy()` do not use a Python stack frame per level of
+nesting, so they are no longer limited to about 140 levels. Two costs grow with depth: the `init` entry of each container holds the
+`repr` of its input, so converting a structure of N levels costs about N squared in time (turn off
+the entries with `tracking_record_init=False` for very deep input), and a write at the deepest node
+of N levels records one entry in each of its N ancestors. A hook whose result is another container
+with an overridden hook converts one level per call and so is limited by the recursion limit.
+`copy.deepcopy`, `pickle` and the private `_tracking_known_uuids_tree` helper still recurse
+per level, so with Python's default recursion limit they stop at about 160 levels
+(`copy.deepcopy`, which recurses for plain containers too), about 500 (the uuid helper) and about
+2000 (`pickle`).
+
+A plain `dict` or `list` that contains itself, directly or through other containers, cannot be
+converted: auto-convert raises `RecursionError` saying the input refers to itself.
 
 ### Observers
 

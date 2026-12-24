@@ -49,7 +49,7 @@ import threading
 import types
 import weakref
 from collections import deque
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
 from functools import partial, wraps
 from typing import Any, ClassVar, Literal
 
@@ -93,10 +93,24 @@ class _LockGroup:
         depth: Units held by ``owner``, counting units forwarded from merged groups.
         weight: Number of groups merged into this root, itself included.
         forward: The group that took over this one's units at a merge, while held.
+        blocked: Stores refused because they would close a cycle, or None. Maps
+            ``(id(container), id(value))`` to ``(weakref, weakref, location)``. A hint
+            only: ``_relink_blocked`` re-checks each entry. Read and written with the
+            lock held; a merge moves the loser's entries to the survivor.
+        blocked_limit: Size at which ``blocked`` purges stale entries before growing.
 
     """
 
-    __slots__ = ("depth", "forward", "lock", "owner", "parent", "weight")
+    __slots__ = (
+        "blocked",
+        "blocked_limit",
+        "depth",
+        "forward",
+        "lock",
+        "owner",
+        "parent",
+        "weight",
+    )
 
     def __init__(self) -> None:
         self.lock: Any = threading.RLock()
@@ -105,6 +119,8 @@ class _LockGroup:
         self.depth = 0
         self.weight = 1
         self.forward: _LockGroup | None = None
+        self.blocked: dict[tuple[int, int], tuple[Any, Any, Any]] | None = None
+        self.blocked_limit = 32
 
     def root(self) -> "_LockGroup":
         """Return the root group, shortening the path walked (path halving).
@@ -186,6 +202,13 @@ class _LockGroup:
         if held:
             survivor.owner = _get_ident()
             loser.forward = survivor
+        if loser.blocked:
+            if survivor.blocked is None:
+                survivor.blocked = loser.blocked
+            else:
+                survivor.blocked.update(loser.blocked)
+            survivor.blocked_limit = max(survivor.blocked_limit, loser.blocked_limit)
+        loser.blocked = None
         # Last: a thread that sees the pointer sees a finished merge.
         loser.parent = survivor
         return survivor
@@ -225,6 +248,89 @@ def _acquire_node_lock(node: Any) -> Any:
         # Merged away while waiting: leave it as it was and retry on the root.
         group.lock.release()
         group = node._tracking_tree_lock
+
+
+def _purge_blocked(group: _LockGroup) -> None:
+    """Drop the entries of ``group.blocked`` that can no longer link; the lock is held.
+
+    An entry is stale when the container or the value is gone, the container no longer
+    holds the value unlinked, or the value is linked since. The limit then grows with
+    what is left, so a large live set is not purged on every store.
+    """
+    blocked = group.blocked
+    if blocked is None:
+        return
+    for key, (container_ref, value_ref, _location) in list(blocked.items()):
+        container = container_ref()
+        value = value_ref()
+        if (
+            container is None
+            or value is None
+            or container._tracking_unlinked_counts.get(id(value), 0) <= 0
+            or value._tracking_uuid in container._tracking_child_tracked_items
+        ):
+            del blocked[key]
+    group.blocked_limit = max(32, 2 * len(blocked))
+
+
+def _relink_blocked(group: _LockGroup) -> None:
+    """Link every waiting value whose cycle is now broken; the lock of ``group`` is held.
+
+    Each entry is checked against the graph as it is then, so a link made earlier in
+    the pass counts. Both ends of an entry share ``group``, so no second tree lock is
+    waited for. An entry that can never link, or never will, is dropped; one still
+    closing a cycle stays.
+    """
+    blocked = group.blocked
+    if not blocked:
+        return
+    for key, (container_ref, value_ref, location) in list(blocked.items()):
+        if key not in blocked:
+            continue
+        container = container_ref()
+        value = value_ref()
+        if (
+            container is None
+            or value is None
+            or container._tracking_unlinked_counts.get(id(value), 0) <= 0
+            or value._tracking_uuid in container._tracking_child_tracked_items
+            or container._tracking_tree_lock is not group
+            or value._tracking_tree_lock is not group
+        ):
+            del blocked[key]
+            continue
+        if container is value or value._tracking_reaches(container):
+            continue
+        del blocked[key]
+        container._tracking_link_held(location, value, True)
+
+
+_FlagSteps = Generator[Any, list[Callable[[], None]], list[Callable[[], None]]]
+"""A lock or unlock flag walk: yields a child's walk, is sent its pending list, returns its own."""
+
+
+def _run_flags(walk: _FlagSteps) -> list[Callable[[], None]]:
+    """Run a flag walk and the walks it yields with an explicit stack.
+
+    Args:
+        walk: The generator from ``_tracking_lock_flag_steps`` or its unlock twin.
+
+    Returns:
+        The walk's pending change-entry notifications.
+
+    """
+    stack = [walk]
+    result: list[Callable[[], None]] | None = None
+    while stack:
+        try:
+            child = stack[-1].send(result)  # type: ignore[arg-type]
+        except StopIteration as done:
+            stack.pop()
+            result = done.value
+            continue
+        stack.append(child)
+        result = None
+    return result or []
 
 
 def _run_lock_notifications(node: Any, pending: list[Callable[[], None]], operation: str) -> None:
@@ -448,6 +554,10 @@ class _CallState(threading.local):
         self.stack: list[tuple[Any, Any, Any]] = []
         self.scopes: list[_ChangeScope] = []
         self.deferred: list[_DeferredLink] = []
+        # The populator now filling containers, and the source id a container being built
+        # as a shell was made from (read and cleared by ``TrackBase.__init__``).
+        self.populator: _Populator | None = None
+        self.shell: int | None = None
 
 
 _calls = _CallState()
@@ -458,6 +568,85 @@ links and occurrence counts the call made, so a call that raises can put them ba
 ``TrackBase._tracking_undo_journal``). ``scopes`` holds the open ``_ChangeScope`` objects,
 which deliver the calls' entries once the outermost call's state is final.
 """
+
+
+class _Populator:
+    """Fills a container and the containers inside it with an explicit stack.
+
+    Converting nested input one constructor call per level would use seven stack frames
+    per level. A child container made while its parent is being filled is a *shell*: its
+    constructor registers it here instead of filling it, and ``run`` fills it right after
+    the parent's current step, so the conversion hooks keep their depth-first order.
+    ``path`` holds the ids of the plain sources of the shells being filled, which is how
+    a source that contains itself is caught.
+    """
+
+    __slots__ = ("current", "frames", "new_shells", "path", "stack_len")
+
+    def __init__(self) -> None:
+        self.frames: list[tuple[Any, Iterator[None], int | None]] = []
+        self.new_shells: list[tuple[Any, int]] = []
+        self.path: set[int] = set()
+        self.current: Any = None
+        self.stack_len = 0
+
+    def start(self, node: Any, source: int | None = None) -> None:
+        """Put ``node`` on the stack to be filled; ``source`` is the id of its plain input."""
+        if source is not None:
+            self.path.add(source)
+        self.frames.append((node, node._tracking_convert_steps(), source))
+
+    def run(self, root: Any) -> None:
+        """Fill ``root`` and every shell made while doing so, one step at a time."""
+        self.start(root)
+        frames = self.frames
+        tracked_calls = _calls.stack
+        while frames:
+            node, steps, source = frames[-1]
+            self.current = node
+            self.stack_len = len(tracked_calls)
+            self.new_shells = []
+            try:
+                next(steps)
+            except StopIteration:
+                frames.pop()
+                if source is not None:
+                    self.path.discard(source)
+                continue
+            for shell, shell_source in reversed(self.new_shells):
+                self.start(shell, shell_source)
+        self.current = None
+
+
+def _uses_default_conversion(kind: "type[TrackBase]") -> bool:
+    """Return True if ``kind`` does not override a conversion hook.
+
+    A hook may read or change the child the default conversion returns, so that child must
+    be complete then. Only the default conversion, which hands the child straight to the
+    parent, may leave filling it to the populator.
+    """
+    return (
+        kind._tracking_convert_item is TrackBase._tracking_convert_item
+        and kind._tracking_convert_value is TrackBase._tracking_convert_value
+    )
+
+
+def _tracking_populate(root: Any) -> None:
+    """Fill ``root`` from the values it was built with, without a stack frame per level.
+
+    Args:
+        root: A container whose values are to be converted and linked.
+
+    """
+    state = _calls
+    previous = state.populator
+    populator = _Populator()
+    state.populator = populator
+    try:
+        populator.run(root)
+    finally:
+        state.populator = previous
+
 
 _MUST_WAIT: list[Any] = []
 """Returned by ``_tracking_acquire_for_link`` when the link must wait; compared by identity."""
@@ -743,18 +932,55 @@ class _Delivery:
 
     def settle(self) -> None:
         """Record the entry at the node and at every ancestor, without notifying."""
-        if self.receive():
-            for forward in self.expand():
-                forward.settle()
+        pending: list[_Delivery] = [self]
+        while pending:
+            delivery = pending.pop()
+            if delivery.receive():
+                pending.extend(reversed(delivery.expand()))
+
+    def begin(self) -> bool:
+        """Record the entry at the node if needed; return False if the node dropped it."""
+        if self.received:
+            return self.entry is not None
+        return self.receive()
 
     def run(self) -> None:
         """Record the entry at the node if needed, then notify its observers and parents."""
-        if self.received:
-            if self.entry is None:
-                return
-        elif not self.receive():
-            return
-        self.node._tracking_deliver_change(self)
+        if self.begin():
+            self.node._tracking_deliver_change(self)
+
+    def drive(self) -> None:
+        """Notify the node's observers, then each parent's delivery, with no recursion.
+
+        Per node: the observers, then the parents in link order, each one in full; then
+        the node's failures are noted and raised (see ``TrackBase._tracking_finish_delivery``).
+        A failure a parent's delivery raises counts as one failure of the child.
+        """
+        observed = self.node._tracking_run_observers(self)
+        stack: list[tuple[_Delivery, list[Exception], Iterator[_Delivery]]] = [
+            (self, observed, iter(self.expand()))
+        ]
+        while stack:
+            delivery, failures, forwards = stack[-1]
+            for forward in forwards:
+                try:
+                    if not forward.begin():
+                        continue
+                    forward_failures = forward.node._tracking_run_observers(forward)
+                    forward_parents = iter(forward.expand())
+                except Exception as exc:
+                    failures.append(exc)
+                    continue
+                stack.append((forward, forward_failures, forward_parents))
+                break
+            else:
+                stack.pop()
+                try:
+                    delivery.node._tracking_finish_delivery(delivery, failures)
+                except Exception as exc:
+                    if not stack:
+                        raise
+                    stack[-1][1].append(exc)
 
 
 class _ChangeScope:
@@ -1166,6 +1392,9 @@ class TrackBase:
             None
 
         """
+        shell = _calls.shell
+        if shell is not None:
+            _calls.shell = None
         self._tracking_name = tracking_name
         self._tracking_locked = False
         self._tracking_auto_convert = tracking_auto_convert
@@ -1197,7 +1426,12 @@ class TrackBase:
             self.tracking_create_change(
                 action="init", init_data=Rendered(self._tracking_init_data())
             )
-        self._tracking_convert_all_values()
+        populator = _calls.populator
+        if shell is not None and populator is not None:
+            # Filled by the populator that is converting the parent, not by a nested call.
+            populator.new_shells.append((self, shell))
+        else:
+            self._tracking_convert_all_values()
         # Link after construction so the parent never sees this child's own
         # construction entries.
         if tracking_parent is not None:
@@ -1311,6 +1545,11 @@ class TrackBase:
         calls the hook inside ``TrackBase.__init__``, so a subclass must set any state
         the hook needs before calling ``super().__init__()``.
 
+        Every value gets one hook call, in depth-first order. The child that the default
+        conversion returns to an override is complete, with its own values converted. A
+        class that does not override the hook fills its children after they are stored
+        instead, so nested input of any depth converts without recursion.
+
         Args:
             value: The value being stored.
             location: The index or key the value is stored at.
@@ -1365,6 +1604,8 @@ class TrackBase:
                 tally[id(value)] = tally.get(id(value), 0) + 1
                 if journal is not None:
                     journal.append((value, _TALLY, None))
+                if value is not self:
+                    self._tracking_block_store(value, location)
                 return
             self._tracking_add_child_tracked_item(location, value)
             entry = self._tracking_child_tracked_items.get(value._tracking_uuid)
@@ -1380,6 +1621,30 @@ class TrackBase:
         if journal is not None:
             journal.append((value, entry["count"], None))
         entry["count"] += 1
+
+    def _tracking_block_store(self, value: "TrackBase", location: Any) -> None:
+        """Note that ``value`` waits unlinked here until a removal breaks its cycle.
+
+        Only a hint for ``_relink_blocked``; the unlinked tally stays the truth. Takes
+        the tree lock, which the caller usually holds already.
+
+        Args:
+            value: The stored value that would close a cycle.
+            location: The index, key or name it was stored at.
+
+        """
+        with _TreeLockHold(self):
+            self._tracking_block_store_held(value, location)
+
+    def _tracking_block_store_held(self, value: "TrackBase", location: Any) -> None:
+        """Register a waiting value; the caller holds the tree lock."""
+        group = self._tracking_tree_lock
+        blocked = group.blocked
+        if blocked is None:
+            blocked = group.blocked = {}
+        elif len(blocked) >= group.blocked_limit:
+            _purge_blocked(group)
+        blocked[(id(self), id(value))] = (weakref.ref(self), weakref.ref(value), location)
 
     def _tracking_release_child(self, item: Any, relocate: bool = True) -> None:
         """Count one occurrence of ``item`` leaving this container; unlink it at none left.
@@ -1467,8 +1732,15 @@ class TrackBase:
                 left = tally.get(id(child), 0) - 1
                 if left > 0:
                     tally[id(child)] = left
+                elif id(child) in tally:
+                    del tally[id(child)]
                 else:
-                    tally.pop(id(child), None)
+                    # A relink moved the tally into the link: give back one occurrence.
+                    linked = children.get(child._tracking_uuid)
+                    if linked is not None:
+                        linked["count"] -= 1
+                        if linked["count"] <= 0:
+                            self._tracking_remove_child_tracked_item(child, scan=False)
                 continue
             entry = children.get(child._tracking_uuid)
             if entry is None:
@@ -1476,7 +1748,7 @@ class TrackBase:
             if previous is not None:
                 entry["count"] -= 1
             elif entry["count"] <= 0:
-                self._tracking_remove_child_tracked_item(child)
+                self._tracking_remove_child_tracked_item(child, scan=False)
                 restore.append((child, was_locked))
         for child, was_locked in restore:
             if child._tracking_locked != was_locked:
@@ -1484,6 +1756,9 @@ class TrackBase:
                     child.lock()
                 else:
                     child._tracking_unlock_unchecked()
+        group = self._tracking_tree_lock
+        if group.blocked:
+            _relink_blocked(group)
 
     def _tracking_reaches(self, target: "TrackBase") -> bool:
         """Return True if ``target`` is this item or in its child subtree.
@@ -1667,6 +1942,8 @@ class TrackBase:
                     entry["rescan"] = True
                     return
                 if child is self or child._tracking_reaches(self):
+                    if child is not self:
+                        self._tracking_block_store_held(child, record.location)
                     return
             self._tracking_link_held(record.location, child, record.sync_lock)
         finally:
@@ -1869,24 +2146,31 @@ class TrackBase:
             seen: Ids of the plain containers already scanned.
 
         """
-        if isinstance(value, TrackBase):
-            if self._tracking_is_trackable(value) and value._tracking_tree_lock is not lock:
-                foreign.append(value)
-            return
-        if not (top or self._tracking_auto_convert) or id(value) in seen:
-            return
-        if isinstance(value, Mapping):
-            seen.add(id(value))
-            for item in list(value.values()):
-                if item.__class__ not in _SCALAR_TYPES:
-                    self._tracking_scan_foreign(item, False, lock, foreign, seen)
-        elif isinstance(value, list | tuple):
-            seen.add(id(value))
-            for item in value:
-                if item.__class__ not in _SCALAR_TYPES:
-                    self._tracking_scan_foreign(item, False, lock, foreign, seen)
+        auto_convert = self._tracking_auto_convert
+        stack: list[tuple[object, bool]] = [(value, top)]
+        while stack:
+            value, top = stack.pop()
+            if isinstance(value, TrackBase):
+                if self._tracking_is_trackable(value) and value._tracking_tree_lock is not lock:
+                    foreign.append(value)
+                continue
+            if not (top or auto_convert) or id(value) in seen:
+                continue
+            if isinstance(value, Mapping):
+                seen.add(id(value))
+                items = list(value.values())
+            elif isinstance(value, list | tuple):
+                seen.add(id(value))
+                items = list(value)
+            else:
+                continue
+            stack.extend(
+                (item, False) for item in reversed(items) if item.__class__ not in _SCALAR_TYPES
+            )
 
-    def _tracking_remove_child_tracked_item(self, trackable_item: "TrackBase") -> None:
+    def _tracking_remove_child_tracked_item(
+        self, trackable_item: "TrackBase", scan: bool = True
+    ) -> None:
         """Remove a child tracked item from the current instance.
 
         This method unregisters a specified child tracked item from the tracking
@@ -1898,6 +2182,9 @@ class TrackBase:
 
         Args:
             trackable_item: The child item to be removed from the tracking structure.
+            scan: Link the values waiting because they would have closed a cycle, if this
+                removal broke it. The undo of a failed call passes False and scans once
+                after all its removals.
 
         Returns:
             None
@@ -1908,6 +2195,10 @@ class TrackBase:
                 return
             self._tracking_child_tracked_items.pop(trackable_item._tracking_uuid, None)
             trackable_item._tracking_parents.pop(self._tracking_uuid, None)
+            if scan:
+                group = self._tracking_tree_lock
+                if group.blocked:
+                    _relink_blocked(group)
 
     def _tracking_copy_payload(self) -> Any:
         """Return the container contents for a copy; the base has none.
@@ -2224,7 +2515,8 @@ class TrackBase:
         the loop, a single failure is re-raised as the original exception object and
         several are raised together as an ``ExceptionGroup`` in run order. Each failure
         gets a note naming the change entry and saying the mutation and entry were
-        already committed.
+        already committed. The parents' deliveries are driven without recursion, so the
+        depth of the tree does not matter.
 
         Args:
             delivery: The delivery whose entry ``_tracking_receive_change`` recorded.
@@ -2234,10 +2526,22 @@ class TrackBase:
             ExceptionGroup: Every exception raised, when more than one observer failed.
 
         """
-        change_log_entry = delivery.entry
-        if change_log_entry is None:
+        if delivery.entry is None:
             return
+        delivery.drive()
+
+    def _tracking_run_observers(self, delivery: _Delivery) -> list[Exception]:
+        """Call this node's observers with the delivery's entry; return what they raised.
+
+        Args:
+            delivery: The delivery whose entry ``_tracking_receive_change`` recorded.
+
+        Returns:
+            The ``Exception`` objects the observers raised, in run order.
+
+        """
         failures: list[Exception] = []
+        change_log_entry = delivery.entry
         observers = self._tracking_observers
         for priority in sorted(observers) if observers else ():
             for entry in list(observers[priority]):
@@ -2249,13 +2553,25 @@ class TrackBase:
                     observer(change_log_entry)
                 except Exception as exc:
                     failures.append(exc)
-        for forward in delivery.expand():
-            try:
-                forward.run()
-            except Exception as exc:
-                failures.append(exc)
+        return failures
+
+    def _tracking_finish_delivery(self, delivery: _Delivery, failures: list[Exception]) -> None:
+        """Note every failure of a delivery and raise it: one as is, several as a group.
+
+        Args:
+            delivery: The delivery whose observers and parents have all run.
+            failures: What the observers and the parents' deliveries raised.
+
+        Raises:
+            Exception: The single failure.
+            ExceptionGroup: Every failure, when there is more than one.
+
+        """
+        change_log_entry = delivery.entry
         if not failures:
             return
+        if change_log_entry is None:  # pragma: no cover  # a driven delivery has its entry
+            raise failures[0]
         note = (
             f"raised by an observer of change entry {change_log_entry.uuid} "
             f"(action={change_log_entry.action}); the mutation and the "
@@ -2483,15 +2799,29 @@ class TrackBase:
             The pending change-entry notifications, children first and this node last.
 
         """
+        return _run_flags(self._tracking_lock_flag_steps(seen))
+
+    def _tracking_lock_flag_steps(self, seen: set[int]) -> _FlagSteps:
+        """``_tracking_lock_flags`` as a generator: it yields each child's generator.
+
+        ``_run_flags`` runs the generators with an explicit stack and sends each one's
+        pending list back to the generator that yielded it, so depth does not matter.
+
+        Args:
+            seen: ids of nodes already visited.
+
+        Returns:
+            The pending change-entry notifications, through ``StopIteration.value``.
+
+        """
         if id(self) in seen:
             return []
         seen.add(id(self))
         self._tracking_locked = True
         pending: list[Callable[[], None]] = []
         for key in list(self._tracking_child_tracked_items):
-            pending.extend(
-                self._tracking_child_tracked_items[key]["item"]._tracking_lock_flags(seen)
-            )
+            child = self._tracking_child_tracked_items[key]["item"]
+            pending.extend((yield child._tracking_lock_flag_steps(seen)))
         pending.append(partial(self._tracking_create_change_locked, action="lock", _skip=seen))
         return pending
 
@@ -2545,6 +2875,18 @@ class TrackBase:
             The pending change-entry notifications, children first and this node last.
 
         """
+        return _run_flags(self._tracking_unlock_flag_steps(seen))
+
+    def _tracking_unlock_flag_steps(self, seen: set[int]) -> _FlagSteps:
+        """``_tracking_unlock_flags`` as a generator; see ``_tracking_lock_flag_steps``.
+
+        Args:
+            seen: ids of nodes already visited.
+
+        Returns:
+            The pending change-entry notifications, through ``StopIteration.value``.
+
+        """
         if id(self) in seen:
             return []
         seen.add(id(self))
@@ -2553,7 +2895,7 @@ class TrackBase:
         for key in list(self._tracking_child_tracked_items):
             child = self._tracking_child_tracked_items[key]["item"]
             if not child._tracking_any_parent_locks():
-                pending.extend(child._tracking_unlock_flags(seen))
+                pending.extend((yield child._tracking_unlock_flag_steps(seen)))
         pending.append(partial(self._tracking_create_change_locked, action="unlock", _skip=seen))
         return pending
 
@@ -2611,25 +2953,39 @@ class TrackBase:
             is performed.
 
         """
-        if type(obj) is dict:
-            from .trackeddict import TrackedDict
+        kind = type(obj)
+        if kind is not dict and kind is not list:
+            return obj
+        state = _calls
+        populator = state.populator
+        shell: int | None = None
+        if populator is not None:
+            if id(obj) in populator.path:
+                raise RecursionError(
+                    f"cannot convert a {kind.__name__} that refers to itself: "
+                    "the input contains itself, directly or through other containers"
+                )
+            if (
+                tracking_parent is not None
+                and populator.current is tracking_parent
+                and _uses_default_conversion(type(tracking_parent))
+                and len(state.stack) == populator.stack_len
+            ):
+                shell = id(obj)
+        from .trackeddict import TrackedDict
+        from .trackedlist import TrackedList
 
-            return TrackedDict(
+        container = TrackedDict if kind is dict else TrackedList
+        state.shell = shell
+        try:
+            return container(
                 obj,
                 tracking_auto_convert=tracking_auto_convert or False,
                 tracking_parent=tracking_parent,
                 tracking_location=tracking_location,
             )
-        if type(obj) is list:
-            from .trackedlist import TrackedList
-
-            return TrackedList(
-                obj,
-                tracking_auto_convert=tracking_auto_convert or False,
-                tracking_parent=tracking_parent,
-                tracking_location=tracking_location,
-            )
-        return obj
+        finally:
+            state.shell = None
 
     def _tracking_is_trackable(self, obj: Any) -> _TrackingKind:
         """Check if an object is trackable.
@@ -2666,8 +3022,49 @@ class TrackBase:
 
         """
         kind = self._tracking_is_trackable(obj)
+        if kind != "TrackedDict" and kind != "TrackedList":
+            return obj
+        result: Any = {} if kind == "TrackedDict" else []
+        # Each frame: the container being read, its values, and the plain one being built.
+        frames: list[tuple[Any, Iterator[tuple[Any, Any]], Any]] = [
+            (obj, self._tracking_untrack_pairs(obj, kind), result)
+        ]
+        active = {id(obj)}
+        while frames:
+            source, pairs, target = frames[-1]
+            for key, value in pairs:
+                child_kind = self._tracking_is_trackable(value)
+                if child_kind == "TrackedDict" or child_kind == "TrackedList":
+                    if id(value) in active:
+                        raise RecursionError(
+                            "cannot convert a container that refers to itself to plain values"
+                        )
+                    plain: Any = {} if child_kind == "TrackedDict" else []
+                    frames.append((value, self._tracking_untrack_pairs(value, child_kind), plain))
+                    active.add(id(value))
+                    value = plain
+                    self._tracking_untrack_put(target, key, value)
+                    break
+                self._tracking_untrack_put(target, key, value)
+            else:
+                frames.pop()
+                active.discard(id(source))
+        return result
+
+    @staticmethod
+    def _tracking_untrack_pairs(obj: Any, kind: str) -> Iterator[tuple[Any, Any]]:
+        """Yield ``(key, value)`` for a tracked dict, ``(None, item)`` for a tracked list."""
         if kind == "TrackedDict":
-            return {item: self._tracking_convert_to_untrackable(obj[item]) for item in obj}
-        if kind == "TrackedList":
-            return [self._tracking_convert_to_untrackable(item) for item in obj]
-        return obj
+            for key in obj:
+                yield key, obj[key]
+        else:
+            for item in obj:
+                yield None, item
+
+    @staticmethod
+    def _tracking_untrack_put(target: Any, key: Any, value: Any) -> None:
+        """Store a converted value in the plain dict (at ``key``) or list (appended)."""
+        if isinstance(target, dict):
+            target[key] = value
+        else:
+            target.append(value)

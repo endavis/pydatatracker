@@ -50,6 +50,8 @@ from ..types._trackbase import (
     _TREE_MISSING,
     TrackBase,
     _call_context,
+    _FlagSteps,
+    _run_flags,
     _run_lock_notifications,
     _run_tracked,
     _TrackingKind,
@@ -523,11 +525,27 @@ class TrackedAttr(TrackBase):
             The pending change-entry notifications.
 
         """
+        return _run_flags(self._tracking_lock_attribute_flag_steps(attribute_name, seen, forward))
+
+    def _tracking_lock_attribute_flag_steps(
+        self, attribute_name: str, seen: set[int], forward: bool = True
+    ) -> _FlagSteps:
+        """``_tracking_lock_attribute_flags`` as a generator; see ``_run_flags``.
+
+        Args:
+            attribute_name: The name of the attribute to lock.
+            seen: ids of nodes already visited.
+            forward: As for ``_tracking_lock_attribute_flags``.
+
+        Returns:
+            The pending change-entry notifications, through ``StopIteration.value``.
+
+        """
         self._tracking_locked_attributes.add(attribute_name)
         pending: list[Callable[[], None]] = []
         value: Any = getattr(self, attribute_name, _NOT_SET)
         if value is not _NOT_SET and self._tracking_is_trackable(value):
-            pending.extend(value._tracking_lock_flags(seen))
+            pending.extend((yield value._tracking_lock_flag_steps(seen)))
         pending.append(
             partial(
                 self._tracking_create_change_locked,
@@ -579,13 +597,29 @@ class TrackedAttr(TrackBase):
             The pending change-entry notifications.
 
         """
+        return _run_flags(self._tracking_unlock_attribute_flag_steps(attribute_name, seen, forward))
+
+    def _tracking_unlock_attribute_flag_steps(
+        self, attribute_name: str, seen: set[int], forward: bool = True
+    ) -> _FlagSteps:
+        """``_tracking_unlock_attribute_flags`` as a generator; see ``_run_flags``.
+
+        Args:
+            attribute_name: The name of the attribute to unlock.
+            seen: ids of nodes already visited.
+            forward: As for ``_tracking_unlock_attribute_flags``.
+
+        Returns:
+            The pending change-entry notifications, through ``StopIteration.value``.
+
+        """
         pending: list[Callable[[], None]] = []
         if attribute_name in self._tracking_locked_attributes:
             self._tracking_locked_attributes.discard(attribute_name)
             if hasattr(self, attribute_name):
                 value = getattr(self, attribute_name)
                 if self._tracking_is_trackable(value) and not value._tracking_any_parent_locks():
-                    pending.extend(value._tracking_unlock_flags(seen))
+                    pending.extend((yield value._tracking_unlock_flag_steps(seen)))
             pending.append(
                 partial(
                     self._tracking_create_change_locked,
@@ -640,13 +674,31 @@ class TrackedAttr(TrackBase):
             The pending change-entry notifications, children first and this object last.
 
         """
+        return _run_flags(self._tracking_lock_flag_steps(seen))
+
+    def _tracking_lock_flag_steps(self, seen: set[int]) -> _FlagSteps:
+        """``_tracking_lock_flags`` as a generator; see ``_run_flags``.
+
+        Args:
+            seen: ids of nodes already visited.
+
+        Returns:
+            The pending change-entry notifications, through ``StopIteration.value``.
+
+        """
         if id(self) in seen:
             return []
         seen.add(id(self))
         pending: list[Callable[[], None]] = []
         for attribute in self._tracking_attributes_to_monitor:
             if hasattr(self, attribute):
-                pending.extend(self._tracking_lock_attribute_flags(attribute, seen, forward=False))
+                pending.extend(
+                    (
+                        yield from self._tracking_lock_attribute_flag_steps(
+                            attribute, seen, forward=False
+                        )
+                    )
+                )
         self._tracking_locked = True
         pending.append(
             partial(self._tracking_create_change_locked, action="lock", method="lock", _skip=seen)
@@ -698,6 +750,18 @@ class TrackedAttr(TrackBase):
             The pending change-entry notifications, children first and this object last.
 
         """
+        return _run_flags(self._tracking_unlock_flag_steps(seen))
+
+    def _tracking_unlock_flag_steps(self, seen: set[int]) -> _FlagSteps:
+        """``_tracking_unlock_flags`` as a generator; see ``_run_flags``.
+
+        Args:
+            seen: ids of nodes already visited.
+
+        Returns:
+            The pending change-entry notifications, through ``StopIteration.value``.
+
+        """
         if id(self) in seen:
             return []
         seen.add(id(self))
@@ -707,7 +771,13 @@ class TrackedAttr(TrackBase):
             self._tracking_locked_attributes.difference(self._tracking_attributes_to_monitor)
         )
         for attribute in [*self._tracking_attributes_to_monitor, *extra]:
-            pending.extend(self._tracking_unlock_attribute_flags(attribute, seen, forward=False))
+            pending.extend(
+                (
+                    yield from self._tracking_unlock_attribute_flag_steps(
+                        attribute, seen, forward=False
+                    )
+                )
+            )
         pending.append(partial(self._tracking_create_change_locked, action="unlock", _skip=seen))
         return pending
 

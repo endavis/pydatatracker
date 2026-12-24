@@ -182,6 +182,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and show a text that cannot be parsed (a cut one) in lines of at most 80 characters (#223).
 - Copying an entry for a parent no longer renders or cuts its values a second time, so a cut text
   keeps one marker (#223).
+- A value stored while it would close a cycle is now linked as soon as a removal in the tree
+  breaks the cycle, so its changes reach the container that holds it (#228). Before, it stayed
+  unlinked for good. A container still never links itself, and a copy does not carry the wait over.
+- Auto-convert no longer raises `RecursionError` on input nested deeper than about 140 levels:
+  children are filled from an explicit stack, and forwarding a change, `lock()`, `unlock()`,
+  `copy()` and the pre-merge scan of a call's arguments no longer recurse per level either. A
+  plain `dict` or `list` that contains itself now raises a `RecursionError` that says so (#228).
 - `copy.deepcopy` and `pickle` of a container in a cycle no longer raise `AttributeError` when the
   copy starts from the linked child; the copy keeps the original's links and counts (#242).
 - Every mutator, `TrackedAttr` assignment, `start monitoring` and `del obj.attr` now runs through

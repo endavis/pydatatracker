@@ -49,6 +49,7 @@ from ._trackbase import (
     TrackBase,
     TrackingContext,
     _call_context,
+    _tracking_populate,
     _TrackingKind,
     check_lock,
     materialises_iterables,
@@ -146,8 +147,17 @@ class TrackedList(TrackBase, list):
         per-item change entries; only the container's own ``init`` entry is logged.
 
         """
+        _tracking_populate(self)
+
+    def _tracking_convert_steps(self) -> Iterator[None]:
+        """Convert and store the values one at a time, yielding after each.
+
+        ``_tracking_populate`` drives this, filling child containers between steps, so
+        nested input does not recurse one level per container.
+        """
         for index, value in enumerate(list(list.__iter__(self))):
             list.__setitem__(self, index, self._tracking_store_item(value, index))
+            yield
 
     def _tracking_held_values(self) -> Iterable[Any]:
         """Return every item, one per occurrence."""
