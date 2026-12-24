@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-24
+
 ### Breaking changes
 
 - `unlock()` on a child now raises `RuntimeError` while any parent locks it, instead of
