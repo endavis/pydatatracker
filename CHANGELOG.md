@@ -205,6 +205,14 @@ Migration notes for upgrading from 0.1.2:
 
 ### Added
 
+- `ChangeLogEntry` has typed `action`, `method`, `path`, `value` and `old_value`. `path` is a tuple
+  of the real keys and indexes from the recording container down to the change, so key `1` and key
+  `"1"` differ; `extra` is unchanged. `FilteredObserver` takes `paths=` (a prefix match, a list in a
+  JSON config). `to_dict()` gains `path` and always serialises to JSON: a key such as `bytes`,
+  `date` or `frozenset` is exported as `{"type", "repr"}` instead of raising from the write.
+  Rendered values longer than `MAX_RENDERED_LENGTH` (100,000 characters) are cut and end in
+  `...<truncated N more characters>`. See [What a change entry contains](docs/usage/change-entries.md)
+  and ADR-0005 (#222).
 - `tracking_max_changes` caps change history; children inherit the parent's cap (#2).
 - `_tracking_fields` declares monitored `TrackedAttr` fields on the class, and
   `tracking_record_init` makes the `init` entry optional (#5).

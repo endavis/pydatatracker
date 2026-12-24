@@ -147,6 +147,7 @@ def test_to_dict_exact() -> None:
         "tracked_item_uuid": "obj-1",
         "created_time": "2026-01-02T03:04:05.000006+00:00",
         "actor": "tester",
+        "path": [],
         "stack": ["frame-a"],
         "tree": [{"type": "TrackedDict", "uuid": "p"}],
         "extra": {"type": "update"},

@@ -410,6 +410,7 @@ class TrackedDict(TrackBase, dict):
         ctx["action"] = "update"
         ctx["removed_items"] = removed_items
         ctx["value"] = transformed_data
+        ctx["path"] = ()
 
     @merges_trees
     @check_lock

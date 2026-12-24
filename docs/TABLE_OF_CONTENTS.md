@@ -24,6 +24,7 @@ Complete index of all documentation, organized by audience and as a full alphabe
 - [Threading](usage/threading.md) - How tracked containers behave under concurrent use, what the tree-wide lock guards, and what it does not
 - [Usage Guide](usage/basics.md) - Using the tracked containers, observers and exporters
 - [Using This Template](template/index.md) - Overview of using pyproject-template for your Python projects
+- [What a change entry contains](usage/change-entries.md) - The fields of a ChangeLogEntry, its actions, how values are rendered and bounded, the path of every mutator, and what is decided but not yet in place.
 <!-- END:audience=users -->
 
 ### For Contributors
@@ -32,6 +33,7 @@ Complete index of all documentation, organized by audience and as a full alphabe
 - [ADR-0002: Copies of tracked containers are independent tracked objects with fresh history](decisions/0002-copies-of-tracked-containers-are-independent-tracked-objects-with-fresh-history.md) - Copy, deepcopy and pickle of a tracked container build an independent tracked object with a new uuid, fresh history, no observers and a fresh lock, and copy() is a read
 - [ADR-0003: Linking a tracked container merges tree locks](decisions/0003-linking-a-tracked-container-merges-tree-locks.md) - A tracked container stored into another is linked as a child with several parents allowed, and linking merges the two trees onto one lock
 - [ADR-0004: Tracked containers share one keyword-only option set](decisions/0004-tracked-containers-share-one-keyword-only-option-set.md) - TrackedDict, TrackedList and TrackedAttr take the same keyword-only constructor options with the same defaults, and unknown options raise TypeError
+- [ADR-0005: Change entries have one structured format](decisions/0005-change-entries-have-one-structured-format.md) - A ChangeLogEntry has typed action, method, path, value and old_value, a path of real keys, values rendered as bounded text, and a JSON-safe to_dict.
 - [ADR-9001: Use uv for package management](decisions/9001-use-uv-for-package-management.md) - Use uv for dependency management, virtual environments and package installation
 - [ADR-9002: Use doit for task automation](decisions/9002-use-doit-for-task-automation.md) - Use doit as the task runner for testing, linting, building and other routine operations
 - [ADR-9003: Use ruff for linting and formatting](decisions/9003-use-ruff-for-linting-and-formatting.md) - Use ruff as the one tool for linting and formatting, in place of flake8, black and isort
@@ -98,6 +100,7 @@ Complete index of all documentation, organized by audience and as a full alphabe
 - [Template Tools Reference](template/tools-reference.md) - Complete reference for all template tools in tools/pyproject_template/
 - [Threading](usage/threading.md) - How tracked containers behave under concurrent use, what the tree-wide lock guards, and what it does not
 - [Tooling Roles and Architectural Boundaries](development/tooling-roles.md) - What each tool is for, who uses it, and where runtime code ends and dev tooling begins
+- [What a change entry contains](usage/change-entries.md) - The fields of a ChangeLogEntry, its actions, how values are rendered and bounded, the path of every mutator, and what is decided but not yet in place.
 <!-- END:audience=contributors -->
 
 ### For AI Agents
@@ -126,6 +129,7 @@ Complete index of all documentation, organized by audience and as a full alphabe
 - [ADR-0002: Copies of tracked containers are independent tracked objects with fresh history](decisions/0002-copies-of-tracked-containers-are-independent-tracked-objects-with-fresh-history.md) - Copy, deepcopy and pickle of a tracked container build an independent tracked object with a new uuid, fresh history, no observers and a fresh lock, and copy() is a read
 - [ADR-0003: Linking a tracked container merges tree locks](decisions/0003-linking-a-tracked-container-merges-tree-locks.md) - A tracked container stored into another is linked as a child with several parents allowed, and linking merges the two trees onto one lock
 - [ADR-0004: Tracked containers share one keyword-only option set](decisions/0004-tracked-containers-share-one-keyword-only-option-set.md) - TrackedDict, TrackedList and TrackedAttr take the same keyword-only constructor options with the same defaults, and unknown options raise TypeError
+- [ADR-0005: Change entries have one structured format](decisions/0005-change-entries-have-one-structured-format.md) - A ChangeLogEntry has typed action, method, path, value and old_value, a path of real keys, values rendered as bounded text, and a JSON-safe to_dict.
 - [ADR-9001: Use uv for package management](decisions/9001-use-uv-for-package-management.md) - Use uv for dependency management, virtual environments and package installation
 - [ADR-9002: Use doit for task automation](decisions/9002-use-doit-for-task-automation.md) - Use doit as the task runner for testing, linting, building and other routine operations
 - [ADR-9003: Use ruff for linting and formatting](decisions/9003-use-ruff-for-linting-and-formatting.md) - Use ruff as the one tool for linting and formatting, in place of flake8, black and isort
@@ -201,6 +205,7 @@ Complete index of all documentation, organized by audience and as a full alphabe
 - [Tooling Roles and Architectural Boundaries](development/tooling-roles.md) - What each tool is for, who uses it, and where runtime code ends and dev tooling begins
 - [Usage Guide](usage/basics.md) - Using the tracked containers, observers and exporters
 - [Using This Template](template/index.md) - Overview of using pyproject-template for your Python projects
+- [What a change entry contains](usage/change-entries.md) - The fields of a ChangeLogEntry, its actions, how values are rendered and bounded, the path of every mutator, and what is decided but not yet in place.
 <!-- END:all -->
 
 ---

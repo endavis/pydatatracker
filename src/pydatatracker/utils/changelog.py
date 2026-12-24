@@ -61,6 +61,13 @@ _PACKAGE_PREFIX = os.path.normcase(str(Path(__file__).resolve().parent.parent)) 
 _PACKAGE_FRAME_CACHE: dict[str, bool] = {}
 _SNAPSHOT_ATTEMPTS = 1000
 
+#: Longest rendered value kept in an entry, in characters. A longer one is cut and ends in a
+#: visible marker (see ``TRUNCATION_MARKER``). Assign a new limit (a positive int, or None for
+#: no limit) before the changes are made; entries already built keep what they hold.
+MAX_RENDERED_LENGTH: int | None = 100_000
+#: What a cut value ends in; ``{n}`` is the number of characters dropped.
+TRUNCATION_MARKER = "...<truncated {n} more characters>"
+
 
 def _snapshot(history: Iterable[Any]) -> list[Any]:
     """Copy a change history that another thread may be appending to.
@@ -81,6 +88,48 @@ _TIMESTAMP_LOCK = threading.Lock()
 _last_timestamp = datetime.datetime.min.replace(tzinfo=datetime.UTC)
 _ONE_MICROSECOND = datetime.timedelta(microseconds=1)
 _MISSING = object()
+
+
+def bound_text(text: str, limit: int | None = None) -> tuple[str, bool]:
+    """Cut ``text`` to the rendered-value limit and mark the cut.
+
+    Args:
+        text: The rendered text.
+        limit: The limit in characters; ``MAX_RENDERED_LENGTH`` when omitted.
+
+    Returns:
+        The text and whether it was cut. A cut text is the first ``limit`` characters followed
+        by ``TRUNCATION_MARKER``, so the result is at most ``limit`` plus the marker long.
+
+    """
+    if limit is None:
+        limit = MAX_RENDERED_LENGTH
+    if limit is None or len(text) <= limit:
+        return text, False
+    return text[:limit] + TRUNCATION_MARKER.format(n=len(text) - limit), True
+
+
+def json_safe_key(key: Any) -> Any:
+    """Return ``key`` in a form ``json.dumps`` always accepts, keeping its type visible.
+
+    ``None``, ``bool``, ``int``, ``str`` and finite ``float`` pass through unchanged, so
+    ``1``, ``1.0``, ``True`` and ``"1"`` stay four different values in the output. Any other
+    key, and a subclass of those types, becomes ``{"type": <type name>, "repr": <bounded
+    repr>}``; a ``repr`` that raises gives the placeholder of ``safe_repr``.
+
+    Args:
+        key: A key, index or name as held by a container.
+
+    Returns:
+        A JSON-serialisable value.
+
+    """
+    kind = type(key)
+    if kind in (str, int, bool) or key is None:
+        return key
+    if kind is float and key - key == 0:  # finite: nan and inf give nan
+        return key
+    return {"type": kind.__name__, "repr": bound_text(safe_repr(key))[0]}
 
 
 def _new_id() -> str:
@@ -165,7 +214,16 @@ class ChangeLogEntry:
 
     """
 
-    def __init__(self, item_uuid: str, *, capture_stack: bool = True, **kwargs: Any) -> None:
+    #: True when a rendered value or the location text was cut at ``MAX_RENDERED_LENGTH``.
+    truncated: bool = False
+
+    def __init__(
+        self,
+        item_uuid: str,
+        *,
+        capture_stack: bool = True,
+        **kwargs: Any,
+    ) -> None:
         """Initialize a new ChangeLogEntry instance.
 
         Creates a new change log entry with a unique identifier and metadata. Sets up
@@ -174,8 +232,12 @@ class ChangeLogEntry:
 
         Args:
             item_uuid: Identifier for the item being tracked
+            capture_stack: Whether to record the caller's stack.
             **kwargs: Additional metadata to store about the change.
                 Common keys include:
+                    - path: A tuple of the real keys and indexes from the container that
+                      records the entry down to the change; ``()`` is the container itself.
+                      It is an attribute of the entry, not part of ``extra``.
                     - type: The type of change (e.g., "update", "add", "remove")
                     - value: The new value associated with the change
                     - location: Where in the data structure the change occurred
@@ -186,6 +248,7 @@ class ChangeLogEntry:
         self.uuid = _new_id()
         self.tracked_item_uuid = item_uuid
         self.extra = kwargs
+        self.path: tuple[Any, ...] = self.extra.pop("path", ())
         self.header_column_width = 17
         self.created_time = _next_timestamp()
         actor = self.extra.pop("actor", None)
@@ -196,11 +259,20 @@ class ChangeLogEntry:
             self.stack = []
             self.actor = actor or ""
         self.tree: list[Any] = []
+        limit = MAX_RENDERED_LENGTH
         for item in self.extra:
-            if item == "location":
+            content = self.extra[item]
+            if isinstance(content, str):
+                if limit is None or len(content) <= limit:
+                    continue
+            elif item == "location":
                 continue
-            if not isinstance(self.extra[item], str):
-                self.extra[item] = safe_repr(self.extra[item])
+            else:
+                content = safe_repr(content)
+            if limit is not None and len(content) > limit:
+                content, _ = bound_text(content, limit)
+                self.truncated = True
+            self.extra[item] = content
 
     def find_relevant_actor(self) -> str:
         """Return the first frame outside this package and the user's ignore list.
@@ -244,6 +316,26 @@ class ChangeLogEntry:
                 fallback.append(described)
             frame = frame.f_back
         return stack or fallback
+
+    @property
+    def action(self) -> str | None:
+        """What happened: ``add``, ``update``, ``remove``, ``lock``, ``unlock`` and so on."""
+        return self.extra.get("action")
+
+    @property
+    def method(self) -> str | None:
+        """The name of the method that made the change; None when the entry carries none."""
+        return self.extra.get("method")
+
+    @property
+    def value(self) -> str | None:
+        """The new value as rendered text (``extra["value"]``); None when the entry has none."""
+        return self.extra.get("value")
+
+    @property
+    def old_value(self) -> str | None:
+        """The replaced value as rendered text; None when the entry has none."""
+        return self.extra.get("old_value")
 
     def __repr__(self) -> str:
         """Return a string representation of the ChangeLogEntry.
@@ -314,7 +406,10 @@ class ChangeLogEntry:
         """
         extra = self.extra.copy()
         extra["type"] = new_type
-        new_log = ChangeLogEntry(new_item_uuid, capture_stack=False, **extra)
+        new_log = ChangeLogEntry(new_item_uuid, capture_stack=False, path=self.path, **extra)
+        # The values are rendered and bounded already: keep them, do not cut a cut text again.
+        new_log.extra = extra
+        new_log.truncated = self.truncated
         new_log.created_time = self.created_time
         new_log.stack = list(self.stack)
         new_log.actor = self.actor
@@ -394,15 +489,25 @@ class ChangeLogEntry:
         return tmsg
 
     def to_dict(self) -> dict[str, Any]:
-        """Serialize the change log entry to a JSON-friendly dict."""
+        """Serialize the change log entry to a dict ``json.dumps`` always accepts.
+
+        ``path`` is a list with one ``json_safe_key`` form per key, so key ``1`` and key
+        ``"1"`` stay different and a key JSON has no type for is a ``{"type", "repr"}``
+        object. ``extra["location"]`` goes through the same conversion as a path element; the
+        typed ``action``, ``method``, ``value`` and ``old_value`` are in ``extra`` already.
+        """
+        extra = self.extra.copy()
+        if "location" in extra:
+            extra["location"] = json_safe_key(extra["location"])
         return {
             "uuid": self.uuid,
             "tracked_item_uuid": self.tracked_item_uuid,
             "created_time": self.created_time.isoformat(),
             "actor": self.actor,
+            "path": [json_safe_key(key) for key in self.path],
             "stack": self.stack,
             "tree": self.tree,
-            "extra": self.extra.copy(),
+            "extra": extra,
         }
 
     def format_data(self, name: str, data_lines_to_show: int) -> list[str]:
