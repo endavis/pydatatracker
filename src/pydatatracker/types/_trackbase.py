@@ -569,6 +569,9 @@ _TRACKING_RUNTIME_KEYS: frozenset[str] = frozenset(
 )
 """Instance attributes that are runtime identity and history, never copied or pickled."""
 
+_WAITING_KEY = "_tracking_waiting_parents"
+"""Transient key on a bare shell: the parents waiting to link it once it is restored."""
+
 
 def _tracking_rebuild[T](cls: type[T]) -> T:
     """Create an uninitialised instance of ``cls`` without calling ``__init__``.
@@ -903,7 +906,7 @@ class TrackBase:
         for value in self._tracking_held_values():
             if value.__class__ in _SCALAR_TYPES or not self._tracking_is_trackable(value):
                 continue
-            entry = children.get(value._tracking_uuid)
+            entry = children.get(getattr(value, "_tracking_uuid", ""))  # no id yet in a cycle
             if entry is None:
                 tally[id(value)] = tally.get(id(value), 0) + 1
             else:
@@ -1414,13 +1417,21 @@ class TrackBase:
         lock state as data (``lock()`` and ``unlock()`` are never called).
         """
         self.__dict__.update(state["attributes"])
+        # Parents that met this object as a bare shell inside a cycle: they link it below.
+        waiting: list[tuple[TrackBase, str | None]] = self.__dict__.pop(_WAITING_KEY, [])
         self._tracking_reset_runtime_state()
         self._tracking_restore_payload(state["payload"])
         for location, child in state["children"]:
-            self._tracking_link_child(location, child)
+            if "_tracking_uuid" in child.__dict__:
+                self._tracking_link_child(location, child)
+            else:
+                # A cycle reached the child before its own restore: it links us in.
+                child.__dict__.setdefault(_WAITING_KEY, []).append((self, location))
         self._tracking_count_held()
         if self._tracking_record_init:
             self.tracking_create_change(action="init", init_data=self._tracking_init_data())
+        for parent, location in waiting:
+            parent._tracking_link_child(location, self)
 
     def __reduce_ex__(self, _protocol: Any) -> tuple[Any, ...]:
         """Pickle through ``_tracking_rebuild`` and ``__setstate__``, never replaying items.

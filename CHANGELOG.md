@@ -67,6 +67,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `copy.deepcopy` and `pickle` of a container in a cycle no longer raise `AttributeError` when the
+  copy starts from the linked child; the copy keeps the original's links and counts (#242).
 - Reading a capped history (`tracking_changes`, `changes_since`, `last_change`,
   `tracking_get_formatted_updates`, `ChangeCollector`) no longer raises "deque mutated during
   iteration" while another thread writes; the read retries a copy and takes no lock (#228).

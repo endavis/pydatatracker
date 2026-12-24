@@ -238,7 +238,7 @@ class TrackedAttr(TrackBase):
         if value.__class__ in _SCALAR_TYPES or not self._tracking_is_trackable(value):
             return
         held = len(self._tracking_holding_names(value))
-        entry = self._tracking_child_tracked_items.get(value._tracking_uuid)
+        entry = self._tracking_child_tracked_items.get(getattr(value, "_tracking_uuid", ""))
         tally = self._tracking_unlinked_counts
         if entry is None:
             if held:
