@@ -77,7 +77,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reassignment) now keeps sharing that tree's lock instead of getting a fresh one, which costs
   parallelism only; use `copy()` for an independent container with a lock of its own. An observer
   that stores a node of its tree into another tree while this thread holds both locks now links the
-  node and merges the trees instead of raising `RuntimeError`. The private `RLock._is_owned` is no longer used.
+  node and merges the trees instead of raising `RuntimeError`. The private `RLock._is_owned` is
+  no longer used.
 - `build_observer_from_config` and `load_observers_from_json` errors name the observer type, the
   missing key or bad callable path, and (for the loader) the entry's index. A missing key is a
   `ConfigKeyError`, a `KeyError` subclass; the exception types are otherwise unchanged (#228).

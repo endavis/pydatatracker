@@ -509,18 +509,34 @@ def _settle_links() -> None:
     """Make this thread's deferred links once it is out of every tracked call.
 
     Called after a tree lock is released. It does nothing while a tracked call is still
-    running on this thread: the outermost call settles. The thread holds no tree lock of
-    its own then, so waiting for the two locks of one link, in ``id`` order, cannot
-    deadlock with another thread doing the same.
+    running on this thread, or while the thread still holds the lock of a tree to be
+    linked: the outermost call or hold settles. The thread holds no tree lock of its own
+    then, so waiting for the two locks of one link, in ``id`` order, cannot deadlock with
+    another thread doing the same.
+
+    A link that raises does not stop the ones after it; the first error is raised at the
+    end.
     """
     state = _calls
+    pending = state.deferred
     if state.stack or state.scopes:
         return
-    pending = state.deferred
+    if any(
+        _lock_owned(node._tracking_tree_lock)
+        for record in pending
+        for node in (record.parent, record.child)
+    ):
+        return
+    error: Exception | None = None
     while pending:
         record = pending.pop(0)
         _count_deferred(-1)
-        record.parent._tracking_settle_link(record)
+        try:
+            record.parent._tracking_settle_link(record)
+        except Exception as exc:
+            error = error or exc
+    if error is not None:
+        raise error
 
 
 # Second element of a journal record for a tally increment (a refused, unlinked store).

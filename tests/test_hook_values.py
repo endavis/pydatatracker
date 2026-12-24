@@ -707,5 +707,79 @@ def test_a_value_removed_before_the_link_is_settled_is_never_linked(
     assert _trackbase._deferred_total == 0
 
 
+def test_a_store_made_inside_a_lock_hold_is_linked_when_the_hold_ends(
+    lock_watch: list[str],
+) -> None:
+    _foreign_root, foreign = _tree_with()
+    owner = HookDict(target=foreign)
+    stored = threading.Event()
+
+    def work() -> None:
+        with _trackbase._TreeLockHold(owner):
+            owner["k"] = SENTINEL
+            # The store returned although the other tree is busy and this lock is held.
+            assert not _linked(owner, foreign)
+            stored.set()
+
+    holder = _Holder(foreign._tracking_tree_lock)
+    try:
+        thread, errors = _run_in_thread(work)
+        assert stored.wait(WAIT)
+    finally:
+        holder.stop()
+    thread.join(WAIT)
+    assert not thread.is_alive()
+    assert errors == []
+    assert _linked(owner, foreign)
+    assert _trackbase._deferred_total == 0
+    assert lock_watch == []
+
+
+def test_a_link_that_fails_to_settle_does_not_hold_back_the_next(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _first_root, first = _tree_with()
+    _second_root, second = _tree_with()
+    targets = {"first": first, "second": second}
+
+    class TwoTargets(TrackedList):
+        def _tracking_convert_item(self, value: Any, location: object = "") -> object:  # noqa: ANN401  # any stored value
+            return targets[value]
+
+    owner = TwoTargets()
+    original = TrackBase._tracking_settle_link
+    settling = threading.Event()
+
+    def settle(self: TrackBase, record: Any) -> None:  # noqa: ANN401  # a _DeferredLink
+        settling.set()
+        if record.child is first:
+            raise ValueError("cannot link")
+        original(self, record)
+
+    monkeypatch.setattr(TrackBase, "_tracking_settle_link", settle)
+    settled: list[int] = []
+    holders = [_Holder(node._tracking_tree_lock) for node in (first, second)]
+
+    def work() -> None:
+        try:
+            owner.extend(["first", "second"])
+        finally:
+            settled.append(len(_trackbase._calls.deferred))
+
+    try:
+        thread, errors = _run_in_thread(work)
+        # Free the trees only after both links were deferred.
+        assert settling.wait(WAIT)
+    finally:
+        for holder in holders:
+            holder.stop()
+    thread.join(WAIT)
+    assert not thread.is_alive()
+    assert [str(error) for error in errors] == ["cannot link"]
+    assert settled == [0]
+    assert _linked(owner, second)
+    assert _trackbase._deferred_total == 0
+
+
 def test_deferred_links_are_not_left_behind_by_the_suite() -> None:
     assert _trackbase._deferred_total == 0
