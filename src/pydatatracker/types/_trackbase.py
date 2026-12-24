@@ -1579,8 +1579,9 @@ class TrackBase:
             RuntimeError: If a parent locks this item. Nothing is changed or logged.
 
         """
-        self._tracking_check_unlock_allowed()
-        self._tracking_unlock_unchecked()
+        with _TreeLockHold(self):
+            self._tracking_check_unlock_allowed()
+            self._tracking_unlock_unchecked()
 
     def _tracking_check_unlock_allowed(self) -> None:
         """Raise ``RuntimeError`` if a parent locks this item, so it cannot be unlocked alone."""

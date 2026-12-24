@@ -571,8 +571,9 @@ class TrackedAttr(TrackBase):
         if attribute_name:
             self._tracking_unlock_attribute(attribute_name)
         else:
-            self._tracking_check_unlock_allowed()
-            self._tracking_unlock_unchecked()
+            with _TreeLockHold(self):
+                self._tracking_check_unlock_allowed()
+                self._tracking_unlock_unchecked()
 
     def _tracking_unlock_flags(self, seen: set[int]) -> list[Callable[[], None]]:
         """Clear the whole-object flags; run no user code.

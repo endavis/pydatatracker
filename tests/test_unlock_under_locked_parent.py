@@ -1,6 +1,7 @@
 """A child cannot be unlocked on its own while a parent locks it (#194)."""
 
 from collections.abc import Callable
+from typing import Any
 
 import pytest
 
@@ -162,3 +163,39 @@ def test_attribute_locked_by_parent_attribute_lock() -> None:
         root.inner.unlock()
     root.unlock("inner")
     root.inner.unlock()
+
+
+def test_check_runs_while_the_tree_lock_is_held(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The parent-lock check and the flag changes must be atomic under the tree lock."""
+    owned: list[bool] = []
+    original = TrackedDict._tracking_any_parent_locks
+
+    def recording(self: TrackedDict) -> bool:
+        lock: Any = self._tracking_tree_lock
+        owned.append(bool(lock._is_owned()))
+        return original(self)
+
+    monkeypatch.setattr(TrackedDict, "_tracking_any_parent_locks", recording)
+    child = TrackedDict()
+    child.unlock()
+    assert owned
+    assert all(owned)
+
+
+def test_trackedattr_check_runs_while_the_tree_lock_is_held(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The whole-object TrackedAttr unlock checks under the tree lock too."""
+    owned: list[bool] = []
+    original = TrackedAttr._tracking_any_parent_locks
+
+    def recording(self: TrackedAttr) -> bool:
+        lock: Any = self._tracking_tree_lock
+        owned.append(bool(lock._is_owned()))
+        return original(self)
+
+    monkeypatch.setattr(TrackedAttr, "_tracking_any_parent_locks", recording)
+    obj = TrackedAttr()
+    obj.unlock()
+    assert owned
+    assert all(owned)
