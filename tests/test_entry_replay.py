@@ -277,7 +277,7 @@ def test_replaying_list_entries_rebuilds_the_contents(
 class _Declared(TrackedAttr):
     """A ``TrackedAttr`` whose monitored attributes ``a`` and ``b`` are declared fields."""
 
-    _tracking_fields: ClassVar[tuple[str, ...]] = ("a", "b")
+    tracking_fields: ClassVar[tuple[str, ...]] = ("a", "b")
 
     def __init__(self) -> None:
         super().__init__()

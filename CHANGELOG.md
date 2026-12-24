@@ -109,6 +109,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `tracking_uuid`, a read-only property on every container: the id entries carry in
+  `tracked_item_uuid` and `tree` (#227).
+- `tracking_detach_child(child)` undoes `tracking_parent=`: the child stops forwarding to the parent
+  and the parent stops keeping it alive. It records no entry, raises `ValueError` for a child that is
+  not attached or that the container really holds, and unlocks a child that only this parent locked
+  (#227).
+- Public names for the methods and extension points that shared a namespace with user attributes or
+  were private: `tracking_lock`, `tracking_unlock`, `tracking_last_change`, `tracking_changes_since`,
+  and the class-level hooks `tracking_convert_item`, `tracking_fields` and `tracking_record_init`.
+  See Deprecated (#227).
+- `__all__` in `pydatatracker.observers`, `pydatatracker.exporters` and `pydatatracker.config`
+  (#227).
 - `ChangeLogEntry.replace(**changes)` returns a standalone entry with some attributes replaced;
   `FrozenList` and `ReadOnlyDict` in `pydatatracker.utils.changelog` are the read-only list and
   dict of an entry (#224).
@@ -127,6 +139,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   overwrite, which shows only when the replaced value is large.
 - `tests/test_entry_replay.py` replays the entries of a `TrackedDict`, `TrackedList` and
   `TrackedAttr` into their contents, as the reference for a consumer (#223).
+
+### Deprecated
+
+These names still work with the same signatures and behavior and raise `DeprecationWarning` at the
+caller. They may be removed in 0.4.0 or later, never in the release that first ships the warning
+(#227).
+
+| Old | New |
+| :--- | :--- |
+| `lock()`, `lock(name)` | `tracking_lock()`, `tracking_lock(name)` |
+| `unlock()`, `unlock(name)` | `tracking_unlock()`, `tracking_unlock(name)` |
+| `last_change()` | `tracking_last_change()` |
+| `changes_since(since)` | `tracking_changes_since(since)` |
+| `_tracking_convert_item` (hook) | `tracking_convert_item` |
+| `_tracking_fields` (class variable) | `tracking_fields` |
+| `_tracking_record_init` (class variable) | `tracking_record_init` |
+
+A class that still defines one of the three hooks gets one warning when it is defined, and its
+definition keeps working; the most derived definition wins, and the new spelling wins within one
+class. `super()._tracking_convert_item(...)` still reaches the default. The package never calls the
+old method names, so an override of `lock`, `unlock`, `last_change` or `changes_since` is warned about
+at class definition and is no longer called by the package (for example when a child is locked
+because a parent is): override the `tracking_` name. A `TrackedAttr` can now have an attribute or
+declared field named `lock`, `unlock`, `last_change` or `changes_since`.
 
 ### Changed
 

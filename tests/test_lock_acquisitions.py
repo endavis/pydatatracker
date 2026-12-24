@@ -110,11 +110,11 @@ def test_public_create_change_acquires_once_and_records() -> None:
 def test_lock_unlock_acquire_and_record() -> None:
     d = TrackedDict()
     lock = _counting(d)
-    d.lock()
+    d.tracking_lock()
     assert lock.count >= 1
     assert d.tracking_changes()[-1].extra["action"] == "lock"
     before = lock.count
-    d.unlock()
+    d.tracking_unlock()
     assert lock.count > before
     assert d.tracking_changes()[-1].extra["action"] == "unlock"
     assert lock._lock.acquire(blocking=False)
@@ -123,7 +123,7 @@ def test_lock_unlock_acquire_and_record() -> None:
 
 def test_setitem_on_locked_container_raises_after_one_acquire() -> None:
     d = TrackedDict()
-    d.lock()
+    d.tracking_lock()
     lock = _counting(d)
     with pytest.raises(RuntimeError):
         d["a"] = 1
@@ -148,7 +148,7 @@ def test_standalone_track_changes_runs_under_lock() -> None:
 
     obj.tracking_add_observer(observer)
     lock.count = 0
-    obj.lock("a")
+    obj.tracking_lock("a")
     assert held
     assert all(held)
     assert lock.count >= 1

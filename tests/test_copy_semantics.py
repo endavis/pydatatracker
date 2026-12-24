@@ -43,7 +43,7 @@ class RequiredArgAttr(TrackedAttr):
 class FieldsAttr(TrackedAttr):
     """TrackedAttr declaring fields."""
 
-    _tracking_fields: ClassVar[tuple[str, ...]] = ("a", "b")
+    tracking_fields: ClassVar[tuple[str, ...]] = ("a", "b")
 
     def __init__(self) -> None:
         super().__init__()
@@ -71,7 +71,7 @@ def _actions(obj: Any) -> list[str]:  # noqa: ANN401  # accepts any tracked obje
 
 def test_dict_copy_records_nothing_and_works_when_locked() -> None:
     d = TrackedDict({"a": {"x": [1]}}, tracking_auto_convert=True)
-    d.lock()
+    d.tracking_lock()
     before = len(d.tracking_changes())
     plain = d.copy()
     shallow = d.copy(untracked=False)
@@ -219,7 +219,7 @@ def test_observers_are_not_copied(duplicate: Callable[[Any], Any]) -> None:
 @pytest.mark.parametrize("duplicate", ALL, ids=IDS)
 def test_locked_container_copy_stays_locked(duplicate: Callable[[Any], Any]) -> None:
     original = TrackedDict({"c": {"x": 1}}, tracking_auto_convert=True)
-    original.lock()
+    original.tracking_lock()
     clone = duplicate(original)
     with pytest.raises(RuntimeError):
         clone["a"] = 1
@@ -234,14 +234,14 @@ def test_locked_container_copy_stays_locked(duplicate: Callable[[Any], Any]) -> 
 def test_attr_locks_survive(duplicate: Callable[[Any], Any]) -> None:
     original = PlainAttr()
     original.tracking_add_attribute_to_monitor("b")
-    original.lock("a")
+    original.tracking_lock("a")
     clone = duplicate(original)
     with pytest.raises(RuntimeError):
         clone.a = 5
     clone.b = 7
     assert clone.b == 7
     whole = PlainAttr()
-    whole.lock()
+    whole.tracking_lock()
     assert duplicate(whole)._tracking_locked is True
 
 
@@ -282,7 +282,7 @@ def test_restored_child_keeps_its_own_lock_state(duplicate: Callable[[Any], Any]
     parent = TrackedDict()
     child = TrackedDict({"x": 0})
     parent["c"] = child
-    child.lock()
+    child.tracking_lock()
     clone = duplicate(parent)
     restored = clone["c"]
     with pytest.raises(RuntimeError):
@@ -367,7 +367,7 @@ def test_tracking_name_survives_copy(cls: type[TrackBase], duplicate: Callable[[
 class CycleFieldAttr(TrackedAttr):
     """TrackedAttr whose fields are declared."""
 
-    _tracking_fields: ClassVar[tuple[str, ...]] = ("ref", "ref2", "n")
+    tracking_fields: ClassVar[tuple[str, ...]] = ("ref", "ref2", "n")
 
     def __init__(self) -> None:
         super().__init__()
@@ -562,7 +562,7 @@ def test_cycle_copy_leaves_no_count_after_removing_the_closing_value(
 @pytest.mark.parametrize("start", [0, 1, 2])
 def test_locked_cycle_copies_as_locked(duplicate: Callable[[Any], Any], start: int) -> None:
     nodes = _ring(["dict", "list", "attrf"])
-    nodes[0].lock()
+    nodes[0].tracking_lock()
     copies = _copy_ring(duplicate, nodes, start)
     assert all(node._tracking_locked for node in nodes)
     assert [node._tracking_locked for node in copies] == [node._tracking_locked for node in nodes]

@@ -21,9 +21,9 @@ from pydatatracker.types._trackbase import _TALLY, TrackBase, _DeferredLink, _Tr
 
 
 class _Declared(TrackedAttr):
-    """A ``TrackedAttr`` whose monitored attribute is declared in ``_tracking_fields``."""
+    """A ``TrackedAttr`` whose monitored attribute is declared in ``tracking_fields``."""
 
-    _tracking_fields = ("kid",)
+    tracking_fields = ("kid",)
     kid: Any = None
 
 
@@ -39,19 +39,19 @@ class _Added(TrackedAttr):
 class _BoomList(TrackedList):
     """A list whose conversion hook raises for the value ``"boom"``."""
 
-    def _tracking_convert_item(self, value: object, location: object = "") -> object:
+    def tracking_convert_item(self, value: object, location: object = "") -> object:
         if isinstance(value, str) and value == "boom":
             raise ValueError("boom")
-        return super()._tracking_convert_item(value, location)
+        return super().tracking_convert_item(value, location)
 
 
 class _BoomDict(TrackedDict):
     """A dict whose conversion hook raises for the value ``"boom"``."""
 
-    def _tracking_convert_item(self, value: object, location: object = "") -> object:
+    def tracking_convert_item(self, value: object, location: object = "") -> object:
         if isinstance(value, str) and value == "boom":
             raise ValueError("boom")
-        return super()._tracking_convert_item(value, location)
+        return super().tracking_convert_item(value, location)
 
 
 def _held(container: Any) -> list[Any]:  # noqa: ANN401  # any tracked container
@@ -498,8 +498,8 @@ def test_lock_unlock_and_copies_work_before_and_after_the_relink(kind_a: str, ki
         for node in (a, b):
             # While waiting, an attribute container's value locks its own parent.
             if stage == "relinked" or node is a:
-                node.lock()
-                node.unlock()
+                node.tracking_lock()
+                node.tracking_unlock()
             copy.copy(node)
             copy.deepcopy(node)
             # A round trip of an object this test just built; no untrusted data is loaded.
@@ -549,12 +549,12 @@ def test_relinking_takes_no_second_lock_and_releases_the_one_it_has(kind: str) -
 @pytest.mark.parametrize("kind_b", ["list", "dict"])
 def test_relinking_under_a_locked_container_locks_the_value(kind_a: str, kind_b: str) -> None:
     a, b = cycle(kind_a, kind_b)
-    b.lock()
+    b.tracking_lock()
     assert not a._tracking_locked
     drop(a, b)
     assert holds(b, a)
     assert a._tracking_locked
-    b.unlock()
+    b.tracking_unlock()
     assert not a._tracking_locked
 
 

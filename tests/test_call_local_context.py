@@ -115,7 +115,7 @@ def test_former_parent_records_no_stray_entry() -> None:
 
 
 class _Declared(TrackedAttr):
-    _tracking_fields = ("kid",)
+    tracking_fields = ("kid",)
 
     def __init__(self) -> None:
         super().__init__()

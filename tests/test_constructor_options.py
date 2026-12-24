@@ -49,7 +49,7 @@ def test_defaults_match(cls: type[TrackBase]) -> None:
 
 def test_declared_attr_keeps_record_init_false() -> None:
     class Declared(TrackedAttr):
-        _tracking_fields = ("a",)
+        tracking_fields = ("a",)
 
     assert Declared()._tracking_record_init is False
 
@@ -110,7 +110,7 @@ def test_name_and_created_are_read_only(cls: type[TrackBase]) -> None:
 
 def test_original_value_public() -> None:
     class Plain(TrackedAttr):
-        _tracking_fields = ("a",)
+        tracking_fields = ("a",)
 
     obj: Any = Plain()
     obj.a = 1
@@ -168,7 +168,7 @@ def test_subclass_without_fields_records_init() -> None:
 
 def test_declared_class_with_record_init_true_keeps_it() -> None:
     class Recorded(TrackedAttr):
-        _tracking_fields = ("a",)
-        _tracking_record_init = True
+        tracking_fields = ("a",)
+        tracking_record_init = True
 
     assert [e.extra["action"] for e in Recorded().tracking_changes()] == ["init"]

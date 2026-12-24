@@ -40,7 +40,7 @@ def test_tracked_dict_lock_prevents_mutation() -> None:
     """When locked, tracked containers should reject write operations."""
     tracked = TrackedDict({"status": "pending"})
 
-    tracked.lock()
+    tracked.tracking_lock()
 
     with pytest.raises(RuntimeError):
         tracked["status"] = "complete"
@@ -84,21 +84,21 @@ def test_tracking_changes_preserve_insertion_order() -> None:
 
 def test_last_change_and_changes_since() -> None:
     tracked = TrackedDict()
-    initial = tracked.last_change()
+    initial = tracked.tracking_last_change()
     assert initial is not None
     assert initial.extra["action"] == "init"
 
     tracked["alpha"] = 1
-    first_entry = tracked.last_change()
+    first_entry = tracked.tracking_last_change()
     assert first_entry is not None
     assert first_entry.extra["location"] == "alpha"
 
     tracked["beta"] = 2
-    all_changes = tracked.changes_since(first_entry)
+    all_changes = tracked.tracking_changes_since(first_entry)
     assert [entry.extra["location"] for entry in all_changes] == ["alpha", "beta"]
 
     cutoff = first_entry.created_time + datetime.timedelta(microseconds=1)
-    recent_changes = tracked.changes_since(cutoff)
+    recent_changes = tracked.tracking_changes_since(cutoff)
     assert [entry.extra["location"] for entry in recent_changes] == ["beta"]
 
 
@@ -106,18 +106,20 @@ def test_changes_since_accepts_naive_datetime() -> None:
     """A naive datetime is read as local time and compares with aware timestamps."""
     tracked = TrackedDict()
     tracked["alpha"] = 1
-    last = tracked.last_change()
+    last = tracked.tracking_last_change()
     assert last is not None
 
     past = datetime.datetime.now() - datetime.timedelta(days=1)
     future = datetime.datetime.now() + datetime.timedelta(days=1)
-    assert tracked.changes_since(past) == tracked.changes_since(None)
-    assert tracked.changes_since(future) == []
+    assert tracked.tracking_changes_since(past) == tracked.tracking_changes_since(None)
+    assert tracked.tracking_changes_since(future) == []
 
     aware = last.created_time
     naive_same_instant = aware.astimezone().replace(tzinfo=None)
-    assert tracked.changes_since(naive_same_instant) == tracked.changes_since(aware)
-    assert tracked.changes_since(aware)[0] == last
+    assert tracked.tracking_changes_since(naive_same_instant) == tracked.tracking_changes_since(
+        aware
+    )
+    assert tracked.tracking_changes_since(aware)[0] == last
 
 
 def test_changes_since_aware_datetime_still_works() -> None:
@@ -125,8 +127,8 @@ def test_changes_since_aware_datetime_still_works() -> None:
     tracked["alpha"] = 1
     past = datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=1)
     future = datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=1)
-    assert tracked.changes_since(past) == tracked.changes_since(None)
-    assert tracked.changes_since(future) == []
+    assert tracked.tracking_changes_since(past) == tracked.tracking_changes_since(None)
+    assert tracked.tracking_changes_since(future) == []
 
 
 def test_tracking_created_is_timezone_aware() -> None:
@@ -166,7 +168,7 @@ def test_filtered_observer_filters_events() -> None:
 def test_change_log_entry_to_dict() -> None:
     tracked = TrackedDict()
     tracked["count"] = 1
-    entry = tracked.last_change()
+    entry = tracked.tracking_last_change()
     assert entry is not None
     serialized = entry.to_dict()
     assert serialized["extra"]["location"] == "count"
@@ -263,14 +265,14 @@ def test_changes_since_is_ordered_when_the_clock_does_not_advance(
 
     tracked = TrackedDict()
     tracked["alpha"] = 1
-    first_entry = tracked.last_change()
+    first_entry = tracked.tracking_last_change()
     assert first_entry is not None
     tracked["beta"] = 2
 
     times = [entry.created_time for entry in tracked.tracking_changes()]
     assert times == sorted(times)
     assert len(set(times)) == len(times)
-    locations = [entry.extra["location"] for entry in tracked.changes_since(first_entry)]
+    locations = [entry.extra["location"] for entry in tracked.tracking_changes_since(first_entry)]
     assert locations == ["alpha", "beta"]
 
 
@@ -286,7 +288,7 @@ def test_max_changes_caps_history_newest_last() -> None:
     changes = items.tracking_changes()
     assert len(changes) == 100
     assert isinstance(items._tracking_changes, deque)
-    assert items.last_change() == changes[-1]
+    assert items.tracking_last_change() == changes[-1]
     assert [c.extra["value"] for c in changes] == [str(i) for i in range(9_900, 10_000)]
 
 
@@ -336,9 +338,9 @@ def test_capped_last_change_and_changes_since() -> None:
         items.append(i)
     full = items.tracking_changes()
 
-    assert items.last_change() == full[-1]
-    assert items.changes_since(None) == full
-    since = items.changes_since(full[2])
+    assert items.tracking_last_change() == full[-1]
+    assert items.tracking_changes_since(None) == full
+    since = items.tracking_changes_since(full[2])
     assert since == full[2:]
     assert type(since) is list
 
@@ -384,7 +386,7 @@ def test_max_changes_zero_keeps_no_history_but_notifies() -> None:
         items.append(i)
 
     assert items.tracking_changes() == []
-    assert items.last_change() is None
+    assert items.tracking_last_change() is None
     assert len(seen) == 3
 
 
@@ -443,7 +445,7 @@ def test_init_entry_records_the_initial_data() -> None:
 
 def test_unlock_entry_records_the_unlocked_state() -> None:
     tracked = TrackedDict()
-    tracked.lock()
+    tracked.tracking_lock()
     assert tracked.tracking_changes()[-1].extra["locked"] == "True"
-    tracked.unlock()
+    tracked.tracking_unlock()
     assert tracked.tracking_changes()[-1].extra["locked"] == "False"

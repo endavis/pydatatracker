@@ -31,7 +31,7 @@ def test_lock_observer_failure_locks_whole_tree() -> None:
     parent = _tree()
     parent["a"].tracking_add_observer(_boom)
     with pytest.raises(ConnectionError):
-        parent.lock()
+        parent.tracking_lock()
     assert parent._tracking_locked
     assert parent["a"]._tracking_locked
     assert parent["b"]._tracking_locked
@@ -42,10 +42,10 @@ def test_lock_observer_failure_locks_whole_tree() -> None:
 
 def test_unlock_observer_failure_unlocks_whole_tree() -> None:
     parent = _tree()
-    parent.lock()
+    parent.tracking_lock()
     parent["a"].tracking_add_observer(_boom)
     with pytest.raises(ConnectionError):
-        parent.unlock()
+        parent.tracking_unlock()
     assert not parent._tracking_locked
     assert not parent["a"]._tracking_locked
     assert not parent["b"]._tracking_locked
@@ -57,7 +57,7 @@ def test_list_parent_lock_observer_failure() -> None:
     parent = TrackedList([[], []], tracking_auto_convert=True)
     parent[0].tracking_add_observer(_boom)
     with pytest.raises(ConnectionError):
-        parent.lock()
+        parent.tracking_lock()
     assert parent._tracking_locked
     assert parent[1]._tracking_locked
     assert "lock" in _own_actions(parent)
@@ -68,7 +68,7 @@ def test_multiple_observer_failures_raise_group_and_lock_everything() -> None:
     parent["a"].tracking_add_observer(_boom)
     parent["b"].tracking_add_observer(_boom2)
     with pytest.raises(ExceptionGroup) as info:
-        parent.lock()
+        parent.tracking_lock()
     assert "2 observers raised during lock()" in str(info.value)
     assert {type(e) for e in info.value.exceptions} == {ConnectionError, TimeoutError}
     assert parent["a"]._tracking_locked
@@ -84,7 +84,7 @@ def test_trackedattr_lock_observer_failure() -> None:
     obj.e = {}
     obj.d.tracking_add_observer(_boom)
     with pytest.raises(ConnectionError):
-        obj.lock()
+        obj.tracking_lock()
     assert obj._tracking_locked
     assert obj.d._tracking_locked
     assert obj.e._tracking_locked
@@ -98,10 +98,10 @@ def test_trackedattr_unlock_observer_failure() -> None:
     obj.tracking_add_attribute_to_monitor("e")
     obj.d = {}
     obj.e = {}
-    obj.lock()
+    obj.tracking_lock()
     obj.d.tracking_add_observer(_boom)
     with pytest.raises(ConnectionError):
-        obj.unlock()
+        obj.tracking_unlock()
     assert not obj._tracking_locked
     assert not obj.d._tracking_locked
     assert not obj.e._tracking_locked
@@ -118,9 +118,9 @@ def test_diamond_child_is_locked_once() -> None:
     root["right"] = right
     left["s"] = shared
     right["s"] = shared
-    root.lock()
+    root.tracking_lock()
     assert shared._tracking_locked
     assert [e.extra["action"] for e in shared.tracking_changes()].count("lock") == 1
-    root.unlock()
+    root.tracking_unlock()
     assert not shared._tracking_locked
     assert [e.extra["action"] for e in shared.tracking_changes()].count("unlock") == 1

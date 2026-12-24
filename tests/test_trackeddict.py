@@ -331,7 +331,7 @@ def test_dict_assigning_non_empty_container_adds_one_parent_entry() -> None:
 
 def test_dict_child_under_locked_parent_is_locked() -> None:
     tracked = TrackedDict({"b": {"s": [1]}}, tracking_auto_convert=True)
-    tracked.lock()
+    tracked.tracking_lock()
 
     assert tracked["b"]._tracking_locked
     assert tracked["b"]["s"]._tracking_locked
@@ -370,7 +370,7 @@ def test_dict_ior_unlinks_replaced_child() -> None:
 
 def test_dict_ior_locked_raises_without_mutation() -> None:
     tracked = TrackedDict({"a": 1})
-    tracked.lock()
+    tracked.tracking_lock()
     before = len(tracked.tracking_changes())
 
     with pytest.raises(RuntimeError):

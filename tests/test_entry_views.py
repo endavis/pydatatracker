@@ -16,7 +16,7 @@ from pydatatracker.utils.changelog import ChangeLogEntry, FrozenList, ReadOnlyDi
 
 
 class _Account(TrackedAttr):
-    _tracking_fields = ("declared",)
+    tracking_fields = ("declared",)
     added: Any
 
     def __init__(self) -> None:
@@ -41,7 +41,7 @@ def _chain(
 
 
 def _last(node: TrackedDict | TrackedList | TrackedAttr) -> ChangeLogEntry:
-    entry = node.last_change()
+    entry = node.tracking_last_change()
     assert entry is not None
     return entry
 
@@ -428,8 +428,8 @@ def test_lock_of_a_subtree_gives_each_history_one_entry() -> None:
     sizes = {id(n): len(n.tracking_changes()) for n in [root, *root.values()]}
     heard: list[ChangeLogEntry] = []
     root.tracking_add_observer(heard.append)
-    root.lock()
-    root.unlock()
+    root.tracking_lock()
+    root.tracking_unlock()
     assert len(root.tracking_changes()) == sizes[id(root)] + 2
     assert [e.action for e in heard] == ["lock", "unlock"]
     assert [e.path for e in heard] == [(), ()]
@@ -443,13 +443,13 @@ def test_lock_of_a_subtree_gives_each_history_one_entry() -> None:
 def test_lock_of_a_child_reaches_every_ancestor_once() -> None:
     root, nodes = _chain(3)
     nodes[-1]["leaf"] = {}
-    nodes[-2].lock()
+    nodes[-2].tracking_lock()
     assert [e.path for e in _actions(nodes[-1], "lock")] == [()]
     assert [e.path for e in _actions(nodes[-2], "lock")] == [()]
     assert [e.path for e in _actions(nodes[-3], "lock")] == [("c",)]
     assert [e.path for e in _actions(root, "lock")] == [("c", "c")]
     assert _actions(root, "lock")[0].extra["location"] == "c:c"
-    nodes[-2].unlock()
+    nodes[-2].tracking_unlock()
     assert [e.path for e in _actions(root, "unlock")] == [("c", "c")]
 
 
@@ -457,11 +457,11 @@ def test_a_node_another_parent_does_not_lock_reaches_that_parent() -> None:
     shared = TrackedDict({"s": 1})
     locked = TrackedDict({"one": shared})
     other = TrackedDict({"two": shared})
-    locked.lock()
+    locked.tracking_lock()
     assert [e.path for e in _actions(shared, "lock")] == [()]
     assert [e.path for e in _actions(locked, "lock")] == [()]
     assert [e.path for e in _actions(other, "lock")] == [("two",)]
-    locked.unlock()  # other does not lock shared, so shared is unlocked
+    locked.tracking_unlock()  # other does not lock shared, so shared is unlocked
     assert [e.path for e in _actions(other, "unlock")] == [("two",)]
 
 
@@ -471,17 +471,17 @@ def test_lock_summary_for_a_tracked_attr_reaches_the_parent_once() -> None:
     account.added = {"x": 1}
     root = TrackedDict()
     root["acct"] = account
-    account.lock()
+    account.tracking_lock()
     assert [e.path for e in _actions(root, "lock")] == [("acct",)]
     own = [e.path for e in _actions(account, "lock")]
     assert sorted(own, key=repr) == sorted([("declared",), ("added",), ()], key=repr)
     assert [e.path for e in _actions(account.added, "lock")] == [()]
-    account.unlock()
+    account.tracking_unlock()
     assert [e.path for e in _actions(root, "unlock")] == [("acct",)]
     root.tracking_changes().clear()
-    account.lock("declared")
+    account.tracking_lock("declared")
     assert [e.path for e in _actions(root, "lock")][-1] == ("acct", "declared")
-    account.unlock("declared")
+    account.tracking_unlock("declared")
     assert [e.path for e in _actions(root, "unlock")][-1] == ("acct", "declared")
 
 
@@ -492,7 +492,7 @@ def test_lock_of_one_attribute_does_not_forward_the_value_entries() -> None:
     root = TrackedDict()
     root["acct"] = account
     before = len(root.tracking_changes())
-    account.lock("added")
+    account.tracking_lock("added")
     assert len(root.tracking_changes()) == before + 1
     assert _last(root).path == ("acct", "added")
     assert [e.path for e in _actions(account.added, "lock")] == [()]

@@ -23,7 +23,7 @@ payload = TrackedDict()
 payload["status"] = "ready"
 payload["status"] = "done"
 
-print(payload.last_change().action)
+print(payload.tracking_last_change().action)
 print(len(payload.tracking_changes()))
 ```
 
@@ -44,7 +44,7 @@ A call that changes nothing records nothing. Besides the calls that were already
 (`pop` of a missing key with a default, `clear` of an empty container, a `sort` or `reverse` that
 moves nothing), these now record no entry: `extend([])`, `+= []`, `*= 1`, any `*=` on an empty
 list, assigning or deleting an empty slice, `update()` and `update({})`, a `setdefault` whose
-`_tracking_convert_item` hook stored the key itself, and assigning a value to an index, key,
+`tracking_convert_item` hook stored the key itself, and assigning a value to an index, key,
 slice, `update` key or monitored attribute that is the same object as the old one or an equal
 value of the same type (`==` returns the `bool` `True`). `1` replaced by `1.0` or `True`, or a type
 whose `==` raises or returns a non-bool, still records. An equal value is stored all the same: the
@@ -70,29 +70,29 @@ but no observer is called for it or for the entries still waiting; the outermost
 call works. Both constants are in `pydatatracker.types._trackbase`.
 
 In-place operators (`list += x`, `list *= n`, `dict |= x`) and slice assignment or
-deletion on a `TrackedList` are tracked and respect `lock()`. A slice change is one entry
+deletion on a `TrackedList` are tracked and respect `tracking_lock()`. A slice change is one entry
 (`update` for an assignment, `remove` for a deletion) whose location is `repr(slice)`, for example
 `slice(0, 2, None)`.
 
-A `TrackedAttr` locked with `lock()` raises `RuntimeError` on assignment to any
+A `TrackedAttr` locked with `tracking_lock()` raises `RuntimeError` on assignment to any
 monitored attribute, including one added to monitoring after the lock, and stores and
 logs nothing. Unmonitored attributes can still be assigned. Locks are not counted: one
-`unlock()` (or `unlock(name)`) undoes any number of `lock()` calls.
+`tracking_unlock()` (or `tracking_unlock(name)`) undoes any number of `tracking_lock()` calls.
 
-`lock(name)` and `unlock(name)` on a `TrackedAttr` raise `ValueError`, changing and logging
-nothing, for a name that is not monitored (declared in `_tracking_fields` or added with
+`tracking_lock(name)` and `tracking_unlock(name)` on a `TrackedAttr` raise `ValueError`, changing and logging
+nothing, for a name that is not monitored (declared in `tracking_fields` or added with
 `tracking_add_attribute_to_monitor`), including a name that does not exist. A monitored name
 that is currently unset (a declared field not yet assigned, a name registered before it is set,
-or a deleted one) can be locked: its assignment then raises `RuntimeError` until `unlock(name)`.
-`lock()` without a name locks the monitored attributes that hold a value, and the object lock
+or a deleted one) can be locked: its assignment then raises `RuntimeError` until `tracking_unlock(name)`.
+`tracking_lock()` without a name locks the monitored attributes that hold a value, and the object lock
 refuses assignment to the others.
 
-`lock()` protects the whole tree: `unlock()` on a child raises `RuntimeError`, and changes and
+`tracking_lock()` protects the whole tree: `tracking_unlock()` on a child raises `RuntimeError`, and changes and
 logs nothing, while any parent locks it. Unlock the parent instead; it unlocks every child that
-no other parent still locks. `unlock("name")` on a `TrackedAttr` is not refused: it clears that
+no other parent still locks. `tracking_unlock("name")` on a `TrackedAttr` is not refused: it clears that
 attribute's lock, but the object stays locked while a parent locks it, so writes are still rejected.
 
-If an observer raises during `lock()` or `unlock()`, the exception still reaches the caller,
+If an observer raises during `tracking_lock()` or `tracking_unlock()`, the exception still reaches the caller,
 but only after every node in the tree is locked or unlocked and every `lock` or `unlock`
 entry is recorded, before the first observer runs. One failure is raised as is; several
 are raised together as an `ExceptionGroup`. A child shared by two parents is locked, and logged, once.
@@ -122,8 +122,8 @@ child["x"] = 1  # parent records an entry at "c:x"
   is not counted, so removing the tracked copy unlinks the child.
 - **Locks.** A child is locked while any of its parents locks it. Storing a child into a
   locked container is still rejected. Storing a locked standalone child into an unlocked
-  container unlocks it. `unlock()` on one parent leaves the child locked while another parent
-  still locks it. `unlock()` on the child itself raises `RuntimeError` while any parent locks it. For a `TrackedAttr` parent, locking the attribute that holds the child counts.
+  container unlocks it. `tracking_unlock()` on one parent leaves the child locked while another parent
+  still locks it. `tracking_unlock()` on the child itself raises `RuntimeError` while any parent locks it. For a `TrackedAttr` parent, locking the attribute that holds the child counts.
 - **Thread locks.** Linking merges the two trees onto one lock group; see [Threading](threading.md).
 - **Cycles.** A value that would close a cycle (the container itself, or anything that already
   holds the container below it) is stored but not linked, so it does not forward. It waits as an
@@ -133,6 +133,14 @@ child["x"] = 1  # parent records an entry at "c:x"
   the copy's cycle is broken (a shallow copy never links its contents either).
 - **Unlinking.** Removing or overwriting the child unlinks it from that parent. A child left
   with no parent keeps sharing the lock of the tree it left; `copy()` gives an independent one.
+
+A child built with `tracking_parent=parent` is linked to `parent` without being stored in it.
+`parent.tracking_detach_child(child)` undoes that: the child's changes stop reaching `parent`, and
+`parent` stops keeping it alive. Attaching and detaching record no entry. It raises `TypeError` for a
+non-container, and `ValueError` for a child that is not attached to `parent`, or that `parent` holds as
+a value or a monitored attribute (remove it from the container instead, which unlinks it). It works on
+a locked parent, as attaching does: a child that only this parent locked is unlocked (one `unlock`
+entry in the child's own history), and a child another parent still locks stays locked.
 
 Migration: before this behavior, a pre-built child was stored without being linked. To keep a
 snapshot that does not forward, lock or share a thread lock, store `child.copy()` or a plain value.
@@ -157,15 +165,15 @@ debugging or auditing.
 
 ### Inspecting change history
 
-Each tracked object exposes `tracking_changes()`, `last_change()`, and `changes_since(...)` so
+Each tracked object exposes `tracking_changes()`, `tracking_last_change()`, and `tracking_changes_since(...)` so
 callers can inspect audit history without dipping into private attributes:
 
 ```python
-changes = tracked.changes_since(first_change)
+changes = tracked.tracking_changes_since(first_change)
 print([entry.extra["location"] for entry in changes])
 ```
 
-`changes_since(...)` also accepts a datetime; a naive datetime is interpreted as local time.
+`tracking_changes_since(...)` also accepts a datetime; a naive datetime is interpreted as local time.
 
 ### Sort and reverse entries
 
@@ -177,7 +185,7 @@ A sort or reverse that leaves the order unchanged records nothing.
 ```python
 tracked = TrackedList(["c", "a", "b"])
 tracked.sort()
-entry = tracked.last_change()
+entry = tracked.tracking_last_change()
 # entry.action == "reorder"; entry.extra["value"] == "[1, 2, 0]"; entry.extra["location"] == "0,1,2"
 ```
 
@@ -199,7 +207,7 @@ assert len(items.tracking_changes()) == 100  # the newest entry is last
   pass `None` to lift a parent's cap.
 - `0` keeps no history, but observers still receive every change.
 - A negative value raises `ValueError`.
-- `tracking_changes()`, `last_change()` and `changes_since()` keep their return types.
+- `tracking_changes()`, `tracking_last_change()` and `tracking_changes_since()` keep their return types.
 - An entry evicted from the history can be recorded again if the same entry is re-submitted,
   because its uuid is dropped from the dedup set to keep memory bounded.
 
@@ -208,6 +216,11 @@ assert len(items.tracking_changes()) == 100  # the newest entry is last
 A change entry's `uuid` and an object's `tracking_uuid` are opaque 32-character lowercase hex
 identifiers, random and unique but not guaranteed to be RFC 4122 v4 UUIDs. Treat them as strings
 to compare, not as UUIDs to parse.
+
+`container.tracking_uuid` is a read-only property. An entry's `tracked_item_uuid` is the id of the
+container it was recorded on, and its `tree` lists the ids along the path, so
+`entry.tracked_item_uuid == container.tracking_uuid` tells which container an entry is about. A copy,
+deep copy or unpickled object gets a new id.
 
 ### Copying and pickling
 
@@ -232,15 +245,40 @@ plain containers), records no change entry and works on a locked container.
 
 See [ADR-0002](../decisions/0002-copies-of-tracked-containers-are-independent-tracked-objects-with-fresh-history.md).
 
+### Deprecated names
+
+These names still work with the same signatures and behavior, and raise `DeprecationWarning` pointing
+at the caller. They go no earlier than 0.4.0.
+
+| Old | New |
+| :--- | :--- |
+| `lock()`, `lock(name)` | `tracking_lock()`, `tracking_lock(name)` |
+| `unlock()`, `unlock(name)` | `tracking_unlock()`, `tracking_unlock(name)` |
+| `last_change()` | `tracking_last_change()` |
+| `changes_since(since)` | `tracking_changes_since(since)` |
+| `_tracking_convert_item` (hook) | `tracking_convert_item` |
+| `_tracking_fields` (class variable) | `tracking_fields` |
+| `_tracking_record_init` (class variable) | `tracking_record_init` |
+
+The package never calls the old names, so a `TrackedAttr` can have an attribute or declared field
+called `lock`, `unlock`, `last_change` or `changes_since`. A subclass that overrides one of those four
+methods is warned about when the class is defined, and the override is not called by the package
+(for example when a child is locked because a parent is); override the `tracking_` name. A subclass
+that still defines one of the three hooks keeps working and gets one warning, when the class is
+defined; if it and a base class (or the same class) define both spellings, the most derived
+definition wins, and in one class the new spelling wins. `super()._tracking_convert_item(...)` in an
+existing override still reaches the default. A name set on the class after it was created is not
+seen.
+
 ### Declaring monitored fields
 
-Subclass `TrackedAttr` and list the fields to monitor in `_tracking_fields`. Declared fields
+Subclass `TrackedAttr` and list the fields to monitor in `tracking_fields`. Declared fields
 are monitored from their first assignment without a `start monitoring` entry, so creating the
 object logs nothing; later assignments record `update` entries.
 
 ```python
 class Account(TrackedAttr):
-    _tracking_fields = ("owner", "balance")
+    tracking_fields = ("owner", "balance")
 
     def __init__(self) -> None:
         super().__init__()
@@ -254,7 +292,7 @@ account.balance = 5  # records an "update" entry
 
 Declared fields are combined across subclasses (parent fields first). Classes that declare
 fields do not record the `init` entry by default. Pass `tracking_record_init=True` (or set
-`_tracking_record_init = True` on the class) to keep it, or `tracking_record_init=False` on
+`tracking_record_init = True` on the class) to keep it, or `tracking_record_init=False` on
 `TrackedDict` / `TrackedList` / `TrackedAttr` to drop it. Children inherit the setting from
 their parent. `tracking_add_attribute_to_monitor` still records `start monitoring` for
 dynamic attributes. You may call it before the attribute is set: the name is registered at
@@ -299,11 +337,11 @@ With `tracking_auto_convert=True`, a container converts only values whose exact 
 `list`, recursively. A subclass instance (`defaultdict`, `OrderedDict`, `Counter`, your own
 `class Foo(dict)`) is stored as-is: it keeps its type and behavior (a `defaultdict` still builds
 missing keys) but its contents are not tracked. Replacing such a value is still recorded as a
-change on the container. To track your own types, convert them in `_tracking_convert_item`, below.
+change on the container. To track your own types, convert them in `tracking_convert_item`, below.
 
 ### Converting items on insert
 
-`TrackedList` and `TrackedDict` call `_tracking_convert_item(value, location)` for every value
+`TrackedList` and `TrackedDict` call `tracking_convert_item(value, location)` for every value
 they store: construction, `append`, `insert`, `extend`, `+=`, item and slice assignment,
 `update`, `|=` and `setdefault` (only when the key is missing). `*=` does not call it, since it
 only repeats existing items. The hook runs whatever `tracking_auto_convert` is set to. Override it
@@ -316,12 +354,12 @@ from pydatatracker import TrackedDict, TrackedList
 
 
 class RecordList(TrackedList):
-    def _tracking_convert_item(self, value: Any, location: Any = "") -> Any:
+    def tracking_convert_item(self, value: Any, location: Any = "") -> Any:
         if isinstance(value, bytes):
             raise TypeError("bytes are not allowed")
         if isinstance(value, str):
             return TrackedDict({"text": value})
-        return super()._tracking_convert_item(value, location)
+        return super().tracking_convert_item(value, location)
 
 
 records = RecordList()

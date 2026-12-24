@@ -7,7 +7,7 @@ from pydatatracker import TrackedAttr
 class Account(TrackedAttr):
     """Monitors ``owner`` and ``balance`` from their first assignment."""
 
-    _tracking_fields = ("owner", "balance")
+    tracking_fields = ("owner", "balance")
 
     def __init__(self) -> None:
         super().__init__()
@@ -23,12 +23,12 @@ def main() -> None:
     account.balance = 5
     print("actions:", [entry.extra["action"] for entry in account.tracking_changes()])
 
-    account.lock()
+    account.tracking_lock()
     try:
         account.balance = 10
     except RuntimeError:
         print("locked: write refused, balance is still", account.balance)
-    account.unlock()
+    account.tracking_unlock()
 
     account.balance = 10
     print("unlocked: balance is", account.balance)

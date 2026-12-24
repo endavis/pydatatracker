@@ -39,7 +39,7 @@ Every tracked change is recorded as a `ChangeLogEntry`. [ADR-0005](../decisions/
 | `update` | an assignment to an existing key, index or attribute, `update(...)` that replaces at least one existing key, slice assignment |
 | `remove` | every deletion: `del`, `pop`, `popitem`, `clear`, slice deletion, `list.remove`, `*= 0`, `del obj.attr` |
 | `reorder` | `sort`, `reverse` |
-| `lock`, `unlock` | `lock()` and `unlock()`; [one entry per history for the call](#lock-and-unlock-of-a-subtree) |
+| `lock`, `unlock` | `tracking_lock()` and `tracking_unlock()`; [one entry per history for the call](#tracking_lock-and-tracking_unlock-of-a-subtree) |
 | `start monitoring` | the first assignment of an attribute added with `tracking_add_attribute_to_monitor` |
 
 ## Values are rendered text
@@ -86,11 +86,11 @@ A cut text is not a literal: `ast.literal_eval` raises on it. Round-tripping a r
 | `l[i] = v`, `del l[i]`, `l.pop(i)`, `l.remove(x)`, `l.append(x)`, `l.insert(i, x)` | `(i,)`, the index the change happened at |
 | slice assignment or deletion, `extend`, `+=`, `*=`, `sort`, `reverse`, `clear` | `()` |
 | `init` | `()` |
-| `lock()` and `unlock()` of the whole container | `()` |
-| a `TrackedAttr` attribute set, deleted, `start monitoring`, `lock(name)`, `unlock(name)` | `(name,)` |
+| `tracking_lock()` and `tracking_unlock()` of the whole container | `()` |
+| a `TrackedAttr` attribute set, deleted, `start monitoring`, `tracking_lock(name)`, `tracking_unlock(name)` | `(name,)` |
 | a change in a child | `(key_of_child, *child_path)` |
 
-This holds for attributes declared in `_tracking_fields` and for those added with `tracking_add_attribute_to_monitor`.
+This holds for attributes declared in `tracking_fields` and for those added with `tracking_add_attribute_to_monitor`.
 
 ### What equal paths mean
 
@@ -122,8 +122,8 @@ Assigning to or deleting an attribute of an entry raises `AttributeError`. `extr
 
 To get an entry that differs, for a test or an exporter, call `entry.replace(**changes)`; it returns a new standalone entry. `ChangeLogEntry.add_to_tree` is gone: `entry.replace(tree=[item, *entry.tree])` does the same. `format_detailed(header_column_width=...)` sets the width of the header column. Entries pickle, copy and deep-copy as standalone entries with the same content; a view does not carry the entries below it.
 
-## `lock()` and `unlock()` of a subtree
+## `tracking_lock()` and `tracking_unlock()` of a subtree
 
-Every node the call locks or unlocks records one `lock` or `unlock` entry in its own history, with path `()`. The entry reaches only the parents the call does not also lock, as one view each. So `root.lock()` adds one entry to `root` and one to each descendant, and nothing else: `root` does not hold an entry per descendant. `child.lock()` adds one entry to `child` and one view to each ancestor above it, with the path `(key_of_child, ...)`. A descendant that also has a parent outside the locked subtree reaches that parent as one view.
+Every node the call locks or unlocks records one `lock` or `unlock` entry in its own history, with path `()`. The entry reaches only the parents the call does not also lock, as one view each. So `root.tracking_lock()` adds one entry to `root` and one to each descendant, and nothing else: `root` does not hold an entry per descendant. `child.tracking_lock()` adds one entry to `child` and one view to each ancestor above it, with the path `(key_of_child, ...)`. A descendant that also has a parent outside the locked subtree reaches that parent as one view.
 
-A `TrackedAttr` whole-object `lock()` records its per-attribute entries (`path` `(name,)`) in its own history only; its parents get the one summary entry. `lock(name)` records one entry with path `(name,)` that reaches the parents with their key in front, and the locked values' entries stay in their own histories. Both declared attributes and those added with `tracking_add_attribute_to_monitor` work the same way. A lock entry changes no contents, so a replay ignores it.
+A `TrackedAttr` whole-object `tracking_lock()` records its per-attribute entries (`path` `(name,)`) in its own history only; its parents get the one summary entry. `tracking_lock(name)` records one entry with path `(name,)` that reaches the parents with their key in front, and the locked values' entries stay in their own histories. Both declared attributes and those added with `tracking_add_attribute_to_monitor` work the same way. A lock entry changes no contents, so a replay ignores it.

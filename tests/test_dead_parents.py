@@ -14,9 +14,9 @@ from pydatatracker.utils.changelog import ChangeLogEntry
 
 
 class Declared(TrackedAttr):
-    """TrackedAttr whose attribute is declared in ``_tracking_fields``."""
+    """TrackedAttr whose attribute is declared in ``tracking_fields``."""
 
-    _tracking_fields = ("data",)
+    tracking_fields = ("data",)
     data: Any
 
     def __init__(self, data: object) -> None:

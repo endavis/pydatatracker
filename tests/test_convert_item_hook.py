@@ -1,4 +1,4 @@
-"""Tests for the ``_tracking_convert_item`` hook on `TrackedList` and `TrackedDict`."""
+"""Tests for the ``tracking_convert_item`` hook on `TrackedList` and `TrackedDict`."""
 
 from __future__ import annotations
 
@@ -18,13 +18,13 @@ class RecordList(TrackedList):
         self.seen: list[tuple[object, object]] = []
         super().__init__(data, tracking_auto_convert=tracking_auto_convert)
 
-    def _tracking_convert_item(self, value: object, location: object = "") -> object:
+    def tracking_convert_item(self, value: object, location: object = "") -> object:
         self.seen.append((value, location))
         if isinstance(value, bytes):
             raise TypeError("bytes rejected")
         if isinstance(value, str):
             return TrackedDict({"text": value})
-        return super()._tracking_convert_item(value, location)
+        return super().tracking_convert_item(value, location)
 
 
 class RecordDict(TrackedDict):
@@ -43,13 +43,13 @@ class RecordDict(TrackedDict):
             merged["b"] = b
         super().__init__(merged, tracking_auto_convert=tracking_auto_convert)
 
-    def _tracking_convert_item(self, value: object, location: object = "") -> object:
+    def tracking_convert_item(self, value: object, location: object = "") -> object:
         self.seen.append((value, location))
         if isinstance(value, bytes):
             raise TypeError("bytes rejected")
         if isinstance(value, str):
             return TrackedDict({"text": value})
-        return super()._tracking_convert_item(value, location)
+        return super().tracking_convert_item(value, location)
 
 
 def _children(tracked: TrackedList | TrackedDict) -> dict[str, object]:

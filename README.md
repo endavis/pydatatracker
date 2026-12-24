@@ -15,7 +15,7 @@ that make it easy to monitor modifications made while composing complex data pay
 - **Composable types** – nest tracked containers or regular Python types
 - **Observer-friendly** – emit structured change logs for audit pipelines
 - **Lightweight by default** – snapshots, stack capture and actors are opt-in; declare
-  `_tracking_fields` on a `TrackedAttr` subclass to skip creation-time log entries
+  `tracking_fields` on a `TrackedAttr` subclass to skip creation-time log entries
 
 ## Installation
 
@@ -35,7 +35,7 @@ payload.tracking_add_observer(collector)
 with tracking_actor("importer"):
     payload["status"] = "ready"
 
-print(payload.last_change().actor)  # importer
+print(payload.tracking_last_change().actor)  # importer
 print(collector.as_list()[-1].to_dict())
 ```
 

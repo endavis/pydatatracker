@@ -16,6 +16,19 @@ from typing import Any
 from .exporters import HttpExporter, JsonLinesExporter, KafkaExporter, S3Exporter
 from .utils.changelog import ChangeLogEntry, _snapshot
 
+__all__ = [
+    "ChangeCollector",
+    "ConfigKeyError",
+    "FilteredObserver",
+    "MetricsObserver",
+    "async_queue_observer",
+    "build_observer_from_config",
+    "filtered_observer",
+    "json_file_observer",
+    "logging_observer",
+    "telemetry_observer",
+]
+
 _background_tasks: set[asyncio.Task[None]] = set()
 
 

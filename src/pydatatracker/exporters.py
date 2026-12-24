@@ -10,6 +10,8 @@ from typing import Any
 
 from .utils.changelog import ChangeLogEntry
 
+__all__ = ["BaseExporter", "HttpExporter", "JsonLinesExporter", "KafkaExporter", "S3Exporter"]
+
 
 class BaseExporter:
     """Base class for exporters that also act as observers."""

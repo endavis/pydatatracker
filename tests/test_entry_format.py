@@ -41,7 +41,7 @@ class _Plain:
 
 
 class _Attrs(TrackedAttr):
-    _tracking_fields = ("declared",)
+    tracking_fields = ("declared",)
 
     def __init__(self) -> None:
         super().__init__()
@@ -49,7 +49,7 @@ class _Attrs(TrackedAttr):
 
 
 def _last(obj: TrackedDict | TrackedList | TrackedAttr) -> ChangeLogEntry:
-    entry = obj.last_change()
+    entry = obj.tracking_last_change()
     assert entry is not None
     return entry
 
@@ -178,10 +178,10 @@ def test_attribute_paths(how: str) -> None:
         obj.extra_attr = 0
     obj.__setattr__(name, 5)
     assert _last(obj).path == (name,)
-    obj.lock(name)
+    obj.tracking_lock(name)
     assert _last(obj).action == "lock"
     assert _last(obj).path == (name,)
-    obj.unlock(name)
+    obj.tracking_unlock(name)
     assert _last(obj).action == "unlock"
     assert _last(obj).path == (name,)
     delattr(obj, name)
@@ -191,10 +191,10 @@ def test_attribute_paths(how: str) -> None:
 
 def test_whole_object_lock_and_unlock_paths() -> None:
     for obj in (TrackedDict(a=1), TrackedList([1]), _Attrs()):
-        obj.lock()
+        obj.tracking_lock()
         assert _last(obj).action == "lock"
         assert _last(obj).path == ()
-        obj.unlock()
+        obj.tracking_unlock()
         assert _last(obj).action == "unlock"
         assert _last(obj).path == ()
 
@@ -202,14 +202,14 @@ def test_whole_object_lock_and_unlock_paths() -> None:
 def test_lock_of_a_child_reaches_the_parent_with_the_child_key() -> None:
     root = TrackedDict(tracking_auto_convert=True)
     root["c"] = {"d": 1}
-    root["c"].lock()
+    root["c"].tracking_lock()
     assert [e.path for e in root.tracking_changes() if e.action == "lock"] == [("c",)]
 
 
 def test_lock_of_a_subtree_gives_the_parent_one_entry_with_no_child_key() -> None:
     root = TrackedDict(tracking_auto_convert=True)
     root["c"] = {"d": {"e": 1}}
-    root.lock()
+    root.tracking_lock()
     assert [e.path for e in root.tracking_changes() if e.action == "lock"] == [()]
     assert [e.path for e in root["c"].tracking_changes() if e.action == "lock"] == [()]
     assert [e.path for e in root["c"]["d"].tracking_changes() if e.action == "lock"] == [()]
@@ -767,7 +767,7 @@ def test_an_overridden_init_data_is_not_rendered_again() -> None:
 
 def test_attribute_snapshots_are_rendered_by_the_entry() -> None:
     class Holder(TrackedAttr):
-        _tracking_fields = ("name",)
+        tracking_fields = ("name",)
 
     holder = Holder()
     holder.name = "a"

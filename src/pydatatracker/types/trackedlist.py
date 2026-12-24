@@ -447,7 +447,7 @@ class TrackedList(TrackBase, list):
         ``n >= 1`` records an ``add`` for the new indexes (with ``multiplier``);
         ``n <= 0`` empties the list and records a ``remove`` that unlinks children.
         Repeated children stay a single child entry, whose occurrence count grows by
-        the repeats. The ``_tracking_convert_item`` hook is not called: no new values
+        the repeats. The ``tracking_convert_item`` hook is not called: no new values
         are added, only existing ones repeated. ``*= 1``, and any repeat of an empty
         list, changes nothing and records nothing.
 

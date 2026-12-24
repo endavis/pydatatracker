@@ -16,7 +16,7 @@ from pydatatracker.utils.changelog import ChangeLogEntry
 def _make_change() -> ChangeLogEntry:
     tracked = TrackedDict()
     tracked["foo"] = "bar"
-    change = tracked.last_change()
+    change = tracked.tracking_last_change()
     assert change is not None
     return change
 

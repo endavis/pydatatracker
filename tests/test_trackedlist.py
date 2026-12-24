@@ -80,7 +80,7 @@ def test_tracked_list_extend_logs_converted_values() -> None:
 def test_locked_tracked_list_extend_generator_raises_without_mutation() -> None:
     """A locked list rejects a generator extend and stays unchanged."""
     tracked = TrackedList([1])
-    tracked.lock()
+    tracked.tracking_lock()
 
     with pytest.raises(RuntimeError):
         tracked.extend(i for i in range(2))
@@ -330,7 +330,7 @@ def test_imul_with_child_keeps_single_child_entry() -> None:
 
 def test_locked_inplace_and_slice_ops_raise_without_mutation() -> None:
     tracked = TrackedList([1, 2, 3])
-    tracked.lock()
+    tracked.tracking_lock()
     before = _count(tracked)
 
     with pytest.raises(RuntimeError):
@@ -821,7 +821,7 @@ def test_tracked_list_copy_records_no_change() -> None:
 def test_tracked_list_copy_works_when_locked() -> None:
     """`copy()` does not raise on a locked list."""
     tracked = TrackedList([1, 2])
-    tracked.lock()
+    tracked.tracking_lock()
     before = len(tracked.tracking_changes())
 
     assert tracked.copy() == [1, 2]

@@ -38,3 +38,4 @@ Tracking issue: Issue #69.
 
 - Breaking change before 1.0. Callers that passed options positionally, relied on `TrackedAttr` auto-converting, or used `tracking_*` keyword data must change.
 - `TrackedAttr` children now inherit capture settings from their parent instead of storing `None`.
+- `tracking_uuid` reads a container's id, and `tracking_detach_child` undoes `tracking_parent=` (#227); see [Basics](../usage/basics.md#identifiers).

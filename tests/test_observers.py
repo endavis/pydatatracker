@@ -440,10 +440,10 @@ def test_history_reads_retry_while_a_writer_appends() -> None:
     Flaky.failures = 3
     assert [e.uuid for e in tracked.tracking_changes(2)] == expected[-2:]
     Flaky.failures = 3
-    assert [e.uuid for e in tracked.changes_since(None)] == expected
+    assert [e.uuid for e in tracked.tracking_changes_since(None)] == expected
     Flaky.failures = 3
     assert len(tracked.tracking_get_formatted_updates()) > 1
-    assert tracked.last_change() is not None
+    assert tracked.tracking_last_change() is not None
 
     collector = ChangeCollector(capacity=3)
     for entry in list(flaky):
@@ -473,9 +473,9 @@ def test_history_reads_survive_a_concurrent_writer() -> None:
             for _ in range(300):
                 tracked.tracking_changes(5)
                 tracked.tracking_changes()
-                tracked.changes_since(None)
+                tracked.tracking_changes_since(None)
                 tracked.tracking_get_formatted_updates()
-                tracked.last_change()
+                tracked.tracking_last_change()
         except BaseException as exc:
             errors.append(exc)
 
