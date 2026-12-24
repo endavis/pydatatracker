@@ -13,7 +13,7 @@ from typing import Any, ClassVar
 import pytest
 
 from pydatatracker import TrackedAttr, TrackedDict, TrackedList
-from pydatatracker.types import _trackbase
+from pydatatracker.types import _locks, _trackbase
 from pydatatracker.types._trackbase import TrackBase, _lock_owned, _LockGroup
 
 WAIT = 20.0
@@ -224,8 +224,8 @@ def lock_watch(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     in_batch = threading.local()
     original_init = _LockGroup.__init__
     original_acquire = _LockGroup.acquire
-    original_node = _trackbase._acquire_node_lock
-    original_batch = _trackbase._acquire_in_order
+    original_node = _locks._acquire_node_lock
+    original_batch = _locks._acquire_in_order
 
     def holds_other(target: _LockGroup | None) -> bool:
         me = threading.get_ident()
@@ -262,8 +262,8 @@ def lock_watch(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
     monkeypatch.setattr(_LockGroup, "__init__", init)
     monkeypatch.setattr(_LockGroup, "acquire", acquire)
-    monkeypatch.setattr(_trackbase, "_acquire_node_lock", acquire_node)
-    monkeypatch.setattr(_trackbase, "_acquire_in_order", batch)
+    monkeypatch.setattr(_locks, "_acquire_node_lock", acquire_node)
+    monkeypatch.setattr(_locks, "_acquire_in_order", batch)
     return violations
 
 
@@ -322,7 +322,7 @@ def test_a_busy_tree_defers_the_link_until_the_thread_holds_no_lock(
     )
     assert owner._tracking_unlinked_counts == {}
     assert _calls_of(owner) == 1
-    assert _trackbase._deferred_total == 0
+    assert _locks._deferred_total == 0
     assert lock_watch == []
 
 
@@ -341,7 +341,7 @@ def test_a_free_tree_is_linked_inside_the_mutation_without_deferring(
     assert _linked(owner, foreign)
     assert owner._tracking_tree_lock is foreign._tracking_tree_lock
     assert _calls_of(owner) == 1
-    assert _trackbase._deferred_total == 0
+    assert _locks._deferred_total == 0
     assert lock_watch == []
 
 
@@ -384,7 +384,7 @@ def test_hooks_that_link_each_others_trees_do_not_deadlock(
     assert _calls_of(right) == 1
     assert left._tracking_unlinked_counts == {}
     assert right._tracking_unlinked_counts == {}
-    assert _trackbase._deferred_total == 0
+    assert _locks._deferred_total == 0
     assert lock_watch == []
 
 
@@ -433,7 +433,7 @@ def test_repeated_cross_link_races_with_hooks_complete(lock_watch: list[str]) ->
         assert _linked(left, right_node)
         assert _linked(right, left_node)
         assert left._tracking_tree_lock is right._tracking_tree_lock
-    assert _trackbase._deferred_total == 0
+    assert _locks._deferred_total == 0
     assert lock_watch == []
 
 
@@ -502,7 +502,7 @@ def test_a_hook_that_mutates_its_own_container_defers_a_busy_tree(
     assert owner._tracking_tree_lock is foreign_root._tracking_tree_lock
     assert _calls_of(owner) == 1
     assert owner._tracking_unlinked_counts == {}
-    assert _trackbase._deferred_total == 0
+    assert _locks._deferred_total == 0
     assert lock_watch == []
 
 
@@ -527,7 +527,7 @@ def test_a_hook_that_builds_a_container_around_a_busy_tree_defers_the_link(
     assert _linked(owner, wrapper)
     assert owner._tracking_tree_lock is foreign_root._tracking_tree_lock
     assert wrapper._tracking_unlinked_counts == {}
-    assert _trackbase._deferred_total == 0
+    assert _locks._deferred_total == 0
     assert lock_watch == []
 
 
@@ -627,7 +627,7 @@ def test_a_list_call_that_fails_after_a_deferred_link_leaves_nothing(
     assert len(owner.tracking_changes()) == changes
     assert len(foreign.tracking_changes()) == foreign_changes
     assert foreign._tracking_locked is False
-    assert _trackbase._deferred_total == 0
+    assert _locks._deferred_total == 0
 
 
 @pytest.mark.parametrize(
@@ -661,7 +661,7 @@ def test_a_dict_call_that_fails_after_a_deferred_link_leaves_nothing(
     assert owner._tracking_unlinked_counts == {}
     assert owner._tracking_tree_lock is not foreign_root._tracking_tree_lock
     assert len(owner.tracking_changes()) == changes
-    assert _trackbase._deferred_total == 0
+    assert _locks._deferred_total == 0
 
 
 def test_a_locked_container_refuses_before_the_hook_runs() -> None:
@@ -672,7 +672,7 @@ def test_a_locked_container_refuses_before_the_hook_runs() -> None:
         owner.append(SENTINEL)
     assert owner.calls == []
     assert not _linked(owner, foreign)
-    assert _trackbase._deferred_total == 0
+    assert _locks._deferred_total == 0
 
 
 def test_a_value_removed_before_the_link_is_settled_is_never_linked(
@@ -704,7 +704,7 @@ def test_a_value_removed_before_the_link_is_settled_is_never_linked(
     assert not _linked(owner, foreign)
     assert owner._tracking_unlinked_counts == {}
     assert owner._tracking_tree_lock is not foreign_root._tracking_tree_lock
-    assert _trackbase._deferred_total == 0
+    assert _locks._deferred_total == 0
 
 
 def test_a_store_made_inside_a_lock_hold_is_linked_when_the_hold_ends(
@@ -731,7 +731,7 @@ def test_a_store_made_inside_a_lock_hold_is_linked_when_the_hold_ends(
     assert not thread.is_alive()
     assert errors == []
     assert _linked(owner, foreign)
-    assert _trackbase._deferred_total == 0
+    assert _locks._deferred_total == 0
     assert lock_watch == []
 
 
@@ -778,8 +778,8 @@ def test_a_link_that_fails_to_settle_does_not_hold_back_the_next(
     assert [str(error) for error in errors] == ["cannot link"]
     assert settled == [0]
     assert _linked(owner, second)
-    assert _trackbase._deferred_total == 0
+    assert _locks._deferred_total == 0
 
 
 def test_deferred_links_are_not_left_behind_by_the_suite() -> None:
-    assert _trackbase._deferred_total == 0
+    assert _locks._deferred_total == 0

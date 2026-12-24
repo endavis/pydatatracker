@@ -12,13 +12,8 @@ from typing import Any
 import pytest
 
 from pydatatracker import TrackedAttr, TrackedDict, TrackedList
-from pydatatracker.types._trackbase import (
-    MAX_OBSERVER_CHAIN,
-    MAX_OBSERVER_REACTIONS,
-    TrackBase,
-    _calls,
-    _same_value,
-)
+from pydatatracker.types._pipeline import MAX_OBSERVER_CHAIN, MAX_OBSERVER_REACTIONS
+from pydatatracker.types._trackbase import TrackBase, _calls, _same_value
 from pydatatracker.utils.changelog import ChangeLogEntry
 
 

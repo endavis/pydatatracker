@@ -175,6 +175,11 @@ declared field named `lock`, `unlock`, `last_change` or `changes_since`.
 
 ### Changed
 
+- `TrackBase` is split into private modules under `pydatatracker.types`, with `TrackBase`
+  composing private mixins (#221). The public API and every behavior are unchanged, and
+  `from pydatatracker.types._trackbase import TrackBase` still works. The one thing to notice is
+  that `type(x).__mro__` of a tracked container lists the private mixin classes between
+  `TrackBase` and the builtin base.
 - A write is no slower and a nested write is much faster (#224). Minimum of three alternating
   runs of 40 repeats of 3,000 writes, one machine, before and after: `setitem` on a flat container
   7.9 to 7.7 µs and `append` 10.0 to 9.2 µs; `setitem` one, five and ten levels below the root
