@@ -151,7 +151,9 @@ class _ChildLinkMixin(_Members):
             self._tracking_relocate_child(entry)
 
     def _tracking_relocate_child(self, entry: dict[str, Any]) -> None:
-        """Fix a still-held child's location after one occurrence left; the base does nothing.
+        """Point a child still held at a place that holds it; the base does nothing.
+
+        Called when one occurrence has left, and when a value that waited unlinked is linked.
 
         Args:
             entry: The child's entry in ``_tracking_child_tracked_items``.
@@ -363,6 +365,11 @@ class _ChildLinkMixin(_Members):
                 "count": tally,
                 "rescan": tally > 0,
             }
+            if tally > 0:
+                # The value waited unlinked and may have left the place it was last stored at.
+                self._tracking_relocate_child(
+                    self._tracking_child_tracked_items[trackable_item._tracking_uuid]
+                )
         trackable_item._tracking_parents[self._tracking_uuid] = trackable_item._tracking_parent_ref(
             self  # type: ignore[arg-type]
         )

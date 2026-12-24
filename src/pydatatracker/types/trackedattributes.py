@@ -298,14 +298,24 @@ class TrackedAttr(TrackBase):
         if item.__class__ in _SCALAR_TYPES or not self._tracking_is_trackable(item):
             return
         self._tracking_recount_child(item)
-        names = self._tracking_holding_names(item)
         entry = self._tracking_child_tracked_items.get(item._tracking_uuid)
         if entry is None:
             return
-        if names:
-            entry["location"] = names[0]
+        if entry["count"] > 0:
+            self._tracking_relocate_child(entry)
         else:
             self._tracking_remove_child_tracked_item(item)
+
+    def _tracking_relocate_child(self, entry: dict[str, Any]) -> None:
+        """Point a child at the first monitored attribute holding it, if one does.
+
+        Args:
+            entry: The child's entry in ``_tracking_child_tracked_items``.
+
+        """
+        names = self._tracking_holding_names(entry["item"])
+        if names:
+            entry["location"] = names[0]
 
     def _tracking_start_monitoring(self, attribute_name: str, value: Any) -> None:
         """Convert a monitored attribute's value, store it and log ``start monitoring``.
