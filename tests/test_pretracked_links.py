@@ -25,7 +25,7 @@ class Holder(TrackedAttr):
 class Declared(TrackedAttr):
     """TrackedAttr with a declared field."""
 
-    _tracking_fields = ("data",)
+    tracking_fields = ("data",)
     data: Any
 
     def __init__(self, data: object) -> None:
@@ -164,7 +164,7 @@ def test_diamond_in_one_tree_records_both_paths() -> None:
 
 def test_storing_into_locked_parent_rejected() -> None:
     parent = TrackedDict()
-    parent.lock()
+    parent.tracking_lock()
     with pytest.raises(RuntimeError):
         parent["a"] = TrackedDict()
 
@@ -173,25 +173,25 @@ def test_any_parent_lock_rule() -> None:
     a, b, c = TrackedDict(), TrackedDict(), TrackedDict({"x": 0})
     a["c"] = c
     b["c"] = c
-    a.lock()
+    a.tracking_lock()
     assert c._tracking_locked
-    b.unlock()
+    b.tracking_unlock()
     assert c._tracking_locked
-    a.unlock()
+    a.tracking_unlock()
     assert not c._tracking_locked
 
 
 def test_child_locked_via_one_parent_stays_locked_in_another() -> None:
     a, b, c = TrackedDict(), TrackedDict(), TrackedDict({"x": 0})
     a["c"] = c
-    a.lock()
+    a.tracking_lock()
     b["c"] = c
     assert c._tracking_locked
 
 
 def test_standalone_locked_child_unlocked_by_unlocked_parent() -> None:
     child = TrackedDict({"x": 0})
-    child.lock()
+    child.tracking_lock()
     parent = TrackedDict()
     parent["c"] = child
     assert not child._tracking_locked
@@ -204,26 +204,26 @@ def test_attr_unlock_keeps_child_locked_by_other_parent() -> None:
     child = TrackedDict({"x": 0})
     holder.one = child
     other["c"] = child
-    holder.lock("one")
+    holder.tracking_lock("one")
     assert child._tracking_locked
-    other.lock()
-    holder.unlock("one")
+    other.tracking_lock()
+    holder.tracking_unlock("one")
     assert child._tracking_locked
-    other.unlock()
+    other.tracking_unlock()
     assert not child._tracking_locked
 
 
 class _Reject(TrackedList):
-    def _tracking_convert_item(self, value: object, location: object = "") -> object:
+    def tracking_convert_item(self, value: object, location: object = "") -> object:
         if isinstance(value, bytes):
             raise TypeError("no bytes")
-        return super()._tracking_convert_item(value, location)
+        return super().tracking_convert_item(value, location)
 
 
 def test_rollback_restores_prebuilt_child_lock_state() -> None:
     lst = _Reject()
     child = TrackedDict({"x": 0})
-    child.lock()
+    child.tracking_lock()
     with pytest.raises(TypeError):
         lst.extend([child, b"bad"])
     assert not _is_child(lst, child)
@@ -246,8 +246,8 @@ def test_self_store_and_cycle_are_stored_not_linked() -> None:
     assert _is_child(a, b)
     assert not _is_child(b, a)
     b["z"] = 1
-    a.lock()
-    a.unlock()
+    a.tracking_lock()
+    a.tracking_unlock()
     assert a._tracking_tree_lock is b._tracking_tree_lock
 
 
@@ -257,8 +257,8 @@ def test_list_cycle_through_nested_child() -> None:
     outer.append(inner)
     inner.append(outer)
     assert not _is_child(inner, outer)
-    outer.lock()
-    outer.unlock()
+    outer.tracking_lock()
+    outer.tracking_unlock()
     inner.append(1)
 
 
@@ -415,9 +415,9 @@ def test_any_parent_lock_rule_is_asked_about_the_child() -> None:
     child = TrackedDict({"x": 0})
     holder.one = child
     other["c"] = child
-    holder.lock("one")
-    other.lock()
-    other.unlock()
+    holder.tracking_lock("one")
+    other.tracking_lock()
+    other.tracking_unlock()
     assert child._tracking_locked
     with pytest.raises(RuntimeError):
         child["x"] = 1

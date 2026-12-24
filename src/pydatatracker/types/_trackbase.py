@@ -31,7 +31,7 @@ Features:
 Usage:
     - Instantiate TrackBase to create an object that tracks changes.
     - Use `tracking_add_observer` to add an observer to monitor changes.
-    - Lock and unlock the object using `lock` and `unlock` methods.
+    - Lock and unlock the object using `tracking_lock` and `tracking_unlock` methods.
     - Access original values and change logs through provided methods.
     - when modifying an object, create a change log entry using
         `tracking_create_change` to record the change.
@@ -47,10 +47,12 @@ import datetime
 import logging
 import threading
 import types
+import warnings
 import weakref
 from collections import deque
 from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
 from functools import partial, wraps
+from pathlib import Path
 from typing import Any, ClassVar, Literal
 
 # 3rd Party
@@ -342,7 +344,7 @@ def _run_lock_notifications(node: Any, pending: list[Callable[[], None]], operat
     nested in another call on the same tree, delivery and failures wait for that call.
 
     Args:
-        node: The node whose ``lock()`` or ``unlock()`` is running.
+        node: The node whose ``tracking_lock()`` or ``tracking_unlock()`` is running.
         pending: Callables that record one change entry each.
         operation: The public method name, for the group message.
 
@@ -389,7 +391,7 @@ def merges_trees(
     Place this outermost (or just below ``materialises_iterables``), above
     ``check_lock``. Merging before the instance's lock is taken means no thread ever
     has to take two tree locks while holding one. The one case left is a value made
-    by a ``_tracking_convert_item`` hook. It is merged inside the mutation only while
+    by a ``tracking_convert_item`` hook. It is merged inside the mutation only while
     that costs no wait: when the other tree's lock is busy, the link is deferred
     (``_defer_link``) until this thread holds no tree lock.
 
@@ -616,19 +618,6 @@ class _Populator:
             for shell, shell_source in reversed(self.new_shells):
                 self.start(shell, shell_source)
         self.current = None
-
-
-def _uses_default_conversion(kind: "type[TrackBase]") -> bool:
-    """Return True if ``kind`` does not override a conversion hook.
-
-    A hook may read or change the child the default conversion returns, so that child must
-    be complete then. Only the default conversion, which hands the child straight to the
-    parent, may leave filling it to the populator.
-    """
-    return (
-        kind._tracking_convert_item is TrackBase._tracking_convert_item
-        and kind._tracking_convert_value is TrackBase._tracking_convert_value
-    )
 
 
 def _tracking_populate(root: Any) -> None:
@@ -898,7 +887,7 @@ class _Delivery:
     def __init__(self, node: Any, entry: ChangeLogEntry, depth: int = 0, skip: Any = None) -> None:
         self.depth = depth
         # Ids of the nodes that record their own entry for this call and so get no view of
-        # this one (a ``lock()`` of a subtree), or True to forward to no parent.
+        # this one (a ``tracking_lock()`` of a subtree), or True to forward to no parent.
         self.skip = skip
         self.node = node
         self.entry: ChangeLogEntry | None = entry
@@ -988,7 +977,7 @@ class _ChangeScope:
 
     A scope opens on a per-thread stack when a tracked call starts and no open scope
     covers its node. A call on the same tree made while it is open (an observer, a
-    ``_tracking_convert_item`` hook, ``child.unlock()`` during linking) joins it: its
+    ``tracking_convert_item`` hook, ``child.tracking_unlock()`` during linking) joins it: its
     data and history are written at once, its notifications queue in the order the
     changes happened. A call on another tree opens its own scope and delivers when it
     ends. The caller must hold the tree lock for the whole ``with`` block.
@@ -1309,6 +1298,139 @@ def _tracking_rebuild[T](cls: type[T]) -> T:
     return cls.__new__(cls)
 
 
+# The package's own directory: a warning raised at class creation skips every frame in it, so it
+# points at the user's ``class`` statement however many ``__init_subclass__`` levels ran.
+_PACKAGE_DIR = str(Path(__file__).resolve().parent.parent)
+
+# Removal of every deprecated name below is not allowed before this release.
+_REMOVAL_RELEASE = "0.4.0"
+
+# Functions that only forward a deprecated name to its replacement. A value read through
+# one is never user data, so ``TrackedAttr`` treats the name as unset.
+_ALIAS_FUNCTIONS: set[Any] = set()
+
+
+def _deprecated_alias(func: Callable[..., Any]) -> Callable[..., Any]:
+    """Register ``func`` as a deprecated forwarding method and return it."""
+    _ALIAS_FUNCTIONS.add(func)
+    return func
+
+
+def _is_deprecated_alias(value: Any) -> bool:
+    """Return True if ``value`` is a deprecated forwarding method, bound or not.
+
+    Only a function is looked up, so a user value is never hashed or compared.
+    """
+    if isinstance(value, types.MethodType):
+        value = value.__func__
+    return isinstance(value, types.FunctionType) and value in _ALIAS_FUNCTIONS
+
+
+# Deprecated method names of ``TrackBase`` and their replacements.
+_RENAMED_METHODS: dict[str, str] = {
+    "lock": "tracking_lock",
+    "unlock": "tracking_unlock",
+    "last_change": "tracking_last_change",
+    "changes_since": "tracking_changes_since",
+}
+
+# Deprecated extension-point names and their public replacements.
+_RENAMED_HOOKS: dict[str, str] = {
+    "_tracking_convert_item": "tracking_convert_item",
+    "_tracking_fields": "tracking_fields",
+    "_tracking_record_init": "tracking_record_init",
+}
+
+
+def _adopt_from_mixin(cls: type, old: str, new: str) -> None:
+    """Let ``cls`` use a hook that a plain mixin among its bases defines under the old name.
+
+    A mixin that is not a tracked container has no class-creation step of its own, so its
+    old name is bound here. The first class in the MRO that defines either name decides.
+
+    Args:
+        cls: The class that was just created; it defines neither name itself.
+        old: The deprecated name.
+        new: Its replacement.
+
+    """
+    for base in cls.__mro__[1:]:
+        names = base.__dict__
+        if new in names:
+            return
+        if old in names:
+            _warn_old_hook(base, old, new, "")
+            # ``TrackedAttr`` collects the fields of every class in the MRO itself.
+            if new != "tracking_fields":
+                setattr(cls, new, names[old])
+                setattr(cls, old, names[old])
+            return
+
+
+def _warn_old_hook(owner: type, old: str, new: str, extra: str) -> None:
+    """Warn, at the user's ``class`` statement, that ``owner`` defines a hook's old name."""
+    warnings.warn(
+        f"{owner.__qualname__} defines {old!r}, which is deprecated and will not be "
+        f"supported from {_REMOVAL_RELEASE}; define {new!r} instead.{extra}",
+        DeprecationWarning,
+        stacklevel=2,
+        skip_file_prefixes=(_PACKAGE_DIR,),
+    )
+
+
+def _resolve_renamed_names(cls: type) -> None:
+    """Make a class that still uses an old extension-point or method name work, and warn once.
+
+    Runs once per class, at class creation, so the write path never pays for it. For
+    each old hook name the class defines itself:
+
+    - only the old name: the definition is also bound to the new name, so the package
+      (which reads only the new names) finds it, and one ``DeprecationWarning`` points
+      at the ``class`` statement;
+    - both names: the new one wins and the old definition is replaced by it;
+    - only the new name: the old name is bound to it, so ``super()`` calls and reads
+      of the old name still see the most derived definition;
+    - neither: a plain mixin among the bases may define the old name
+      (``_adopt_from_mixin``).
+
+    The most derived class that defines either name wins, whichever name its bases used.
+    A ``def`` of an old method name (``lock`` and the like) is not forwarded: the package never
+    calls the old names, so it is warned about and then only reachable by its own name.
+    Plain attributes of those names are user data and are left alone.
+
+    Args:
+        cls: The class that was just created.
+
+    """
+    own = cls.__dict__
+    for old, new in _RENAMED_HOOKS.items():
+        has_old = old in own
+        has_new = new in own
+        if has_old:
+            _warn_old_hook(cls, old, new, " The old definition is ignored." if has_new else "")
+        if has_old and not has_new:
+            setattr(cls, new, own[old])
+        elif has_new:
+            setattr(cls, old, own[new])
+        else:
+            _adopt_from_mixin(cls, old, new)
+    cls._tracking_overrides_conversion = (  # type: ignore[attr-defined]
+        cls.tracking_convert_item is not TrackBase.tracking_convert_item  # type: ignore[attr-defined]
+        or cls._tracking_convert_value is not TrackBase._tracking_convert_value  # type: ignore[attr-defined]
+    )
+    for old, new in _RENAMED_METHODS.items():
+        value = own.get(old)
+        if isinstance(value, types.FunctionType) and not _is_deprecated_alias(value):
+            warnings.warn(
+                f"{cls.__qualname__} overrides {old!r}, which is deprecated; the package "
+                f"calls {new!r} and never {old!r}, so this override is not called by it. "
+                f"Override {new!r} instead.",
+                DeprecationWarning,
+                stacklevel=2,
+                skip_file_prefixes=(_PACKAGE_DIR,),
+            )
+
+
 class TrackBase:
     """Base class for tracking changes to objects.
 
@@ -1332,7 +1454,25 @@ class TrackBase:
 
     """
 
+    # Whether a new instance records the ``init`` entry unless told otherwise; a subclass
+    # sets ``tracking_record_init = False`` to skip it. ``_tracking_record_init`` is the
+    # deprecated spelling, kept in step with it for the classes that still use it.
+    tracking_record_init: ClassVar[bool] = True
     _tracking_record_init: bool = True
+    # True when the class (or a base below TrackBase) replaces ``tracking_convert_item`` or
+    # ``_tracking_convert_value``, under either spelling. Resolved once at class creation by
+    # ``_resolve_renamed_names``, after the old and new names are bound to one function.
+    _tracking_overrides_conversion: ClassVar[bool] = False
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        """Bind the old extension-point names to the new ones (``_resolve_renamed_names``).
+
+        Args:
+            **kwargs: Passed through to the parent implementation.
+
+        """
+        super().__init_subclass__(**kwargs)
+        _resolve_renamed_names(cls)
 
     # Set by each tracked type; ``_tracking_is_trackable`` reports it.
     _tracking_kind: ClassVar[_TrackingKind] = ""
@@ -1380,7 +1520,7 @@ class TrackBase:
                 ``_tracking_init_data`` and never calls the instance's own
                 ``__repr__`` or ``__str__``. ``None`` inherits from
                 ``tracking_parent``, else the class default
-                ``_tracking_record_init`` (True).
+                ``tracking_record_init`` (True).
             tracking_max_changes: Caps the change history at that many entries
                 (oldest dropped first); ``0`` keeps none. ``None`` inherits from
                 ``tracking_parent``, else history is unbounded. A child cannot pass
@@ -1403,20 +1543,22 @@ class TrackBase:
         snapshots = tracking_capture_snapshots
         stack = tracking_capture_stack
         max_changes = tracking_max_changes
+        record_default = type(self).tracking_record_init
         if tracking_parent is not None:
             if snapshots is None:
                 snapshots = getattr(tracking_parent, "_tracking_capture_snapshots", False)
             if stack is None:
                 stack = getattr(tracking_parent, "_tracking_capture_stack", False)
-            self._tracking_record_init = getattr(
-                tracking_parent, "_tracking_record_init", type(self)._tracking_record_init
-            )
+            inherited = getattr(tracking_parent, "_tracking_record_init", None)
+            if inherited is not None:
+                record_default = bool(inherited)
             if max_changes is None:
                 max_changes = getattr(tracking_parent, "_tracking_max_changes", None)
         self._tracking_capture_snapshots = bool(snapshots)
         self._tracking_capture_stack = bool(stack)
-        if tracking_record_init is not None:
-            self._tracking_record_init = tracking_record_init
+        self._tracking_record_init = (
+            record_default if tracking_record_init is None else tracking_record_init
+        )
         if max_changes is not None and max_changes < 0:
             msg = f"tracking_max_changes must be >= 0 or None, got {max_changes}"
             raise ValueError(msg)
@@ -1446,6 +1588,17 @@ class TrackBase:
     def tracking_created(self) -> datetime.datetime:
         """When this object was created, as a timezone-aware UTC datetime. Read-only."""
         return self._tracking_created
+
+    @property
+    def tracking_uuid(self) -> str:
+        """The unique id of this object, as recorded in change entries. Read-only.
+
+        Every entry carries the id of the container it was made on
+        (``tracked_item_uuid``) and the ids along the path to it (``tree``). Compare
+        them with this value to tell which container an entry is about. A copy,
+        ``copy.deepcopy`` or unpickled object gets a new id.
+        """
+        return self._tracking_uuid
 
     @property
     def _tracking_tree_lock(self) -> Any:
@@ -1531,8 +1684,8 @@ class TrackBase:
         return value
 
     # Equivalent mutants (#180): Default unused: every call site in src/ passes location.
-    def _tracking_convert_item(self, value: Any, location: Any = "") -> Any:  # pragma: no mutate
-        """Convert a value being stored in this container (override hook).
+    def tracking_convert_item(self, value: Any, location: Any = "") -> Any:  # pragma: no mutate
+        """Convert a value being stored in this container (public override hook).
 
         ``TrackedList`` and ``TrackedDict`` call this for every value they store:
         construction, ``append``, ``insert``, ``extend``, ``+=``, ``__setitem__``
@@ -1560,6 +1713,10 @@ class TrackBase:
         """
         return self._tracking_convert_value(value, location)
 
+    # The old name of the hook: the same function, not a forwarder, so ``super()`` in a
+    # subclass that still overrides ``_tracking_convert_item`` reaches the default, never itself.
+    _tracking_convert_item = tracking_convert_item
+
     # Equivalent mutants (#180): Default unused: every call site in src/ passes location.
     def _tracking_store_item(self, value: Any, location: Any = "") -> Any:  # pragma: no mutate
         """Run the conversion hook and link the trackable result as a child.
@@ -1578,7 +1735,7 @@ class TrackBase:
             The value to store.
 
         """
-        converted = self._tracking_convert_item(value, location)
+        converted = self.tracking_convert_item(value, location)
         self._tracking_link_stored_value(converted, location)
         return converted
 
@@ -1753,7 +1910,7 @@ class TrackBase:
         for child, was_locked in restore:
             if child._tracking_locked != was_locked:
                 if was_locked:
-                    child.lock()
+                    child.tracking_lock()
                 else:
                     child._tracking_unlock_unchecked()
         group = self._tracking_tree_lock
@@ -1907,9 +2064,9 @@ class TrackBase:
             desired = trackable_item._tracking_any_parent_locks()
             if desired != trackable_item._tracking_locked:
                 if desired:
-                    trackable_item.lock()
+                    trackable_item.tracking_lock()
                 else:
-                    trackable_item.unlock()
+                    trackable_item.tracking_unlock()
 
     def _tracking_settle_link(self, record: "_DeferredLink") -> None:
         """Make a deferred link now; the thread holds no tree lock.
@@ -2075,7 +2232,7 @@ class TrackBase:
         ``tracking_auto_convert`` on, inside plain dicts and lists. It never iterates
         anything else: ``materialises_iterables`` has already turned iterators, sets,
         deques, views and mapping-like objects into lists and dicts. What is left to
-        ``_tracking_acquire_for_link`` is a value made by a ``_tracking_convert_item``
+        ``_tracking_acquire_for_link`` is a value made by a ``tracking_convert_item``
         hook, which it merges only if no wait is needed and otherwise defers. A merge
         for a value the hook later rejects is kept, which only costs parallelism.
 
@@ -2200,6 +2357,53 @@ class TrackBase:
                 if group.blocked:
                     _relink_blocked(group)
 
+    def tracking_detach_child(self, child: "TrackBase") -> None:
+        """Stop tracking a child that was attached with ``tracking_parent=``.
+
+        Constructing a tracked container with ``tracking_parent=parent`` links it to
+        ``parent`` without storing it there: ``parent`` keeps it alive and passes its
+        changes up under the given location. This is the way to undo that. After it,
+        the child's changes no longer reach ``parent`` (nor the parent's observers and
+        history) and ``parent`` no longer keeps the child alive. The child keeps its
+        own history, observers and any other parents. Attaching records no entry, and
+        neither does detaching.
+
+        A child that ``parent`` really holds (a value of a dict or list, or of a monitored
+        attribute) is refused: the store would still hold it. Remove it from the
+        container instead, which unlinks it.
+
+        Detaching is allowed on a locked parent, as attaching is. The any-parent lock
+        rule then applies as it does to any unlinked child: a child that only this parent
+        locked is unlocked (one ``unlock`` entry in its own history, which reaches its
+        other parents, if any), and a child another parent still locks stays locked.
+
+        Args:
+            child: The container to detach.
+
+        Raises:
+            TypeError: If ``child`` is not a tracked container.
+            ValueError: If ``child`` is not attached to this container, or is held by it.
+
+        """
+        if not isinstance(child, TrackBase) or "_tracking_uuid" not in child.__dict__:
+            raise TypeError(f"expected a tracked container, got {type(child).__name__}")
+        with _TreeLockHold(self):
+            entry = self._tracking_child_tracked_items.get(child._tracking_uuid)
+            if entry is None:
+                if id(child) in self._tracking_unlinked_counts:
+                    raise ValueError(
+                        "the child is held by this container; remove it from the container instead"
+                    )
+                raise ValueError("the child is not attached to this container")
+            if entry["count"] > 0:
+                raise ValueError(
+                    "the child is held by this container; remove it from the container instead"
+                )
+            locked_here = self._tracking_locks_child(child)
+            self._tracking_remove_child_tracked_item(child)
+            if locked_here and child._tracking_locked and not child._tracking_any_parent_locks():
+                child._tracking_unlock_unchecked()
+
     def _tracking_copy_payload(self) -> Any:
         """Return the container contents for a copy; the base has none.
 
@@ -2256,7 +2460,7 @@ class TrackBase:
 
         Gives the object a new uuid, fresh history (only its own ``init`` entry),
         no observers and a fresh tree lock, links the restored children, and keeps
-        lock state as data (``lock()`` and ``unlock()`` are never called).
+        lock state as data (``tracking_lock()`` and ``tracking_unlock()`` are never called).
         """
         self.__dict__.update(state["attributes"])
         # Parents that met this object as a bare shell inside a cycle: they link it below.
@@ -2426,14 +2630,30 @@ class TrackBase:
             return changes
         return changes[-most_recent:]
 
-    def last_change(self) -> ChangeLogEntry | None:
+    def tracking_last_change(self) -> ChangeLogEntry | None:
         """Return the most recent change or None if no changes exist."""
         try:
             return self._tracking_changes[-1]
         except IndexError:
             return None
 
-    def changes_since(
+    @_deprecated_alias
+    def last_change(self) -> ChangeLogEntry | None:
+        """Deprecated: use ``tracking_last_change``.
+
+        The same behavior and result. It warns with ``DeprecationWarning`` and goes
+        from 0.4.0 at the earliest. A subclass that overrides this name is not called by
+        the package, which uses ``tracking_last_change``.
+        """
+        warnings.warn(
+            f"last_change() is deprecated; use tracking_last_change() (removal no earlier "
+            f"than {_REMOVAL_RELEASE})",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return self.tracking_last_change()
+
+    def tracking_changes_since(
         self, since: datetime.datetime | ChangeLogEntry | None
     ) -> list[ChangeLogEntry]:
         """Return changes occurring at or after the provided timestamp.
@@ -2455,6 +2675,30 @@ class TrackBase:
         return [
             entry for entry in _snapshot(self._tracking_changes) if entry.created_time >= threshold
         ]
+
+    @_deprecated_alias
+    def changes_since(
+        self, since: datetime.datetime | ChangeLogEntry | None
+    ) -> list[ChangeLogEntry]:
+        """Deprecated: use ``tracking_changes_since``.
+
+        The same arguments, behavior and result. It warns with ``DeprecationWarning``
+        and goes from 0.4.0 at the earliest.
+
+        Args:
+            since: See ``tracking_changes_since``.
+
+        Returns:
+            What ``tracking_changes_since`` returns.
+
+        """
+        warnings.warn(
+            f"changes_since() is deprecated; use tracking_changes_since() (removal no "
+            f"earlier than {_REMOVAL_RELEASE})",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return self.tracking_changes_since(since)
 
     def _tracking_notify_observers(self, change_log_entry: ChangeLogEntry) -> None:
         """Re-home, record and notify observers of a change entry, and pass it to the parents.
@@ -2767,7 +3011,7 @@ class TrackBase:
                 )
                 known_uuids.extend(value._tracking_known_uuids_tree(level + 1, emptybar=emptybar))
 
-    def lock(self) -> None:
+    def tracking_lock(self) -> None:
         """Lock the instance and all child tracked items.
 
         This method sets the instance to a locked state, preventing modifications
@@ -2788,6 +3032,22 @@ class TrackBase:
         """
         with _TreeLockHold(self):
             _run_lock_notifications(self, self._tracking_lock_flags(set()), "lock()")
+
+    @_deprecated_alias
+    def lock(self) -> None:
+        """Deprecated: use ``tracking_lock``.
+
+        The same behavior. It warns with ``DeprecationWarning`` and goes from 0.4.0 at
+        the earliest. A subclass that overrides this name is not called by the package,
+        which uses ``tracking_lock``; override that instead.
+        """
+        warnings.warn(
+            f"lock() is deprecated; use tracking_lock() (removal no earlier than "
+            f"{_REMOVAL_RELEASE})",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        self.tracking_lock()
 
     def _tracking_lock_flags(self, seen: set[int]) -> list[Callable[[], None]]:
         """Set the lock flag on this node and its subtree; run no user code.
@@ -2825,16 +3085,16 @@ class TrackBase:
         pending.append(partial(self._tracking_create_change_locked, action="lock", _skip=seen))
         return pending
 
-    def unlock(self) -> None:
+    def tracking_unlock(self) -> None:
         """Unlock the instance and all child tracked items.
 
         This method sets the instance to an unlocked state, allowing modifications
         to its data. It also unlocks all child tracked items that no other parent
         still locks, ensuring that their values can be changed. Every flag is
         cleared and every entry recorded before an observer failure is raised. Entries are
-        recorded as ``lock()`` does: one ``unlock`` entry per history for the call.
+        recorded as ``tracking_lock()`` does: one ``unlock`` entry per history for the call.
 
-        ``lock()`` protects the whole tree, so an item cannot be unlocked on its own
+        ``tracking_lock()`` protects the whole tree, so an item cannot be unlocked on its own
         while a parent locks it. Unlock the parent instead; an item with several
         parents stays locked until none of them locks it.
 
@@ -2851,6 +3111,22 @@ class TrackBase:
         with _TreeLockHold(self):
             self._tracking_check_unlock_allowed()
             self._tracking_unlock_unchecked()
+
+    @_deprecated_alias
+    def unlock(self) -> None:
+        """Deprecated: use ``tracking_unlock``.
+
+        The same behavior and errors. It warns with ``DeprecationWarning`` and goes
+        from 0.4.0 at the earliest. A subclass that overrides this name is not called by
+        the package, which uses ``tracking_unlock``; override that instead.
+        """
+        warnings.warn(
+            f"unlock() is deprecated; use tracking_unlock() (removal no earlier than "
+            f"{_REMOVAL_RELEASE})",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        self.tracking_unlock()
 
     def _tracking_check_unlock_allowed(self) -> None:
         """Raise ``RuntimeError`` if a parent locks this item, so it cannot be unlocked alone."""
@@ -2937,7 +3213,7 @@ class TrackBase:
         This method converts an object whose exact type is ``dict`` or ``list`` to a
         `TrackedDict` or `TrackedList` respectively. Subclass instances
         (``defaultdict``, ``OrderedDict``, ``Counter``, user subclasses) and already
-        tracked containers are returned unchanged; override ``_tracking_convert_item``
+        tracked containers are returned unchanged; override ``tracking_convert_item``
         to convert your own types. It ensures that the object is appropriately formatted
         for tracking purposes, allowing for consistent monitoring of changes.
 
@@ -2968,7 +3244,8 @@ class TrackBase:
             if (
                 tracking_parent is not None
                 and populator.current is tracking_parent
-                and _uses_default_conversion(type(tracking_parent))
+                # A hook may read or change the child it gets, so it must be complete.
+                and not tracking_parent._tracking_overrides_conversion
                 and len(state.stack) == populator.stack_len
             ):
                 shell = id(obj)

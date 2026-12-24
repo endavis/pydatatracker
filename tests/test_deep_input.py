@@ -26,9 +26,9 @@ DEEP = 1000  # well past the ~140 levels the recursive conversion managed
 
 
 class _Declared(TrackedAttr):
-    """A ``TrackedAttr`` whose monitored attribute is declared in ``_tracking_fields``."""
+    """A ``TrackedAttr`` whose monitored attribute is declared in ``tracking_fields``."""
 
-    _tracking_fields = ("kid",)
+    tracking_fields = ("kid",)
     kid: Any = None
 
 
@@ -278,12 +278,12 @@ def test_lock_and_unlock_reach_the_deepest_node() -> None:
     root = TrackedList([deep_list(levels)], tracking_auto_convert=True, tracking_record_init=False)
     node = deepest_list(root)
     with tight_recursion(120):
-        root.lock()
+        root.tracking_lock()
     assert is_locked(node)
     with pytest.raises(RuntimeError):
         node.append(1)
     with tight_recursion(120):
-        root.unlock()
+        root.tracking_unlock()
     assert not is_locked(node)
     node.append(1)
 
@@ -296,10 +296,10 @@ def test_attribute_lock_and_unlock_reach_the_deepest_node(
     obj.kid = deep_list(150)
     node = deepest(obj.kid)
     with tight_recursion(120):
-        obj.lock()
+        obj.tracking_lock()
     assert is_locked(node)
     with tight_recursion(120):
-        obj.unlock()
+        obj.tracking_unlock()
     assert not is_locked(node)
 
 
@@ -308,10 +308,10 @@ def test_lock_of_one_attribute_reaches_the_deepest_node() -> None:
     obj.kid = deep_list(150)
     node = deepest(obj.kid)
     with tight_recursion(120):
-        obj.lock("kid")
+        obj.tracking_lock("kid")
     assert is_locked(node)
     with tight_recursion(120):
-        obj.unlock("kid")
+        obj.tracking_unlock("kid")
     assert not is_locked(node)
 
 
@@ -379,7 +379,7 @@ def _hook_sequence(
 ) -> list[tuple[str, object, str]]:
     seen: list[tuple[str, object, str]] = []
     for cls in classes:
-        original = cls._tracking_convert_item
+        original = cls.tracking_convert_item
 
         def hook(
             self: Node,
@@ -390,7 +390,7 @@ def _hook_sequence(
             seen.append((type(self).__name__, location, type(value).__name__))
             return _original(self, value, location)
 
-        monkeypatch.setattr(cls, "_tracking_convert_item", hook)
+        monkeypatch.setattr(cls, "tracking_convert_item", hook)
     return seen
 
 
@@ -428,10 +428,10 @@ def test_hooks_run_once_per_value_in_depth_first_order(
 
 def test_a_hook_that_converts_a_value_itself_still_gets_it_linked() -> None:
     class Wrap(TrackedList):
-        def _tracking_convert_item(self, value: object, location: object = "") -> object:
+        def tracking_convert_item(self, value: object, location: object = "") -> object:
             if isinstance(value, str):
                 return TrackedDict({"text": [value]}, tracking_auto_convert=True)
-            return super()._tracking_convert_item(value, location)
+            return super().tracking_convert_item(value, location)
 
     root = Wrap(["x", [1]], tracking_auto_convert=True)
     assert isinstance(root[0], TrackedDict)
@@ -444,8 +444,8 @@ def test_a_hook_that_converts_a_value_itself_still_gets_it_linked() -> None:
 class _HookedDict(TrackedDict):
     """Adds to, removes from and reads the child the default conversion returns."""
 
-    def _tracking_convert_item(self, value: object, location: object = "") -> object:
-        child = super()._tracking_convert_item(value, location)
+    def tracking_convert_item(self, value: object, location: object = "") -> object:
+        child = super().tracking_convert_item(value, location)
         if isinstance(child, TrackedDict):
             assert isinstance(child["inner"], TrackedDict)
             child["inner"]["added"] = 1
@@ -470,8 +470,8 @@ def test_a_hook_gets_a_fully_converted_child_and_can_change_it() -> None:
 
 def test_an_overridden_hook_does_not_limit_the_depth_below_it() -> None:
     class Passing(TrackedList):
-        def _tracking_convert_item(self, value: object, location: object = "") -> object:
-            return super()._tracking_convert_item(value, location)
+        def tracking_convert_item(self, value: object, location: object = "") -> object:
+            return super().tracking_convert_item(value, location)
 
     root = Passing([deep_list(DEEP)], tracking_auto_convert=True, tracking_record_init=False)
     assert_tracked_chain(root, DEEP)
@@ -480,14 +480,14 @@ def test_an_overridden_hook_does_not_limit_the_depth_below_it() -> None:
 def _bad_hook(monkeypatch: pytest.MonkeyPatch) -> None:
     # On the base class, so the containers still count as using the default conversion and
     # deep input is filled without a stack frame per level.
-    original = TrackBase._tracking_convert_item
+    original = TrackBase.tracking_convert_item
 
     def hook(self: TrackBase, value: object, location: object = "") -> object:
         if isinstance(value, bytes):
             raise TypeError("bytes rejected")
         return original(self, value, location)
 
-    monkeypatch.setattr(TrackBase, "_tracking_convert_item", hook)
+    monkeypatch.setattr(TrackBase, "tracking_convert_item", hook)
 
 
 def _bad_list(levels: int) -> list[Any]:

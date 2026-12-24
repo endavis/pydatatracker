@@ -42,7 +42,7 @@ def test_tracked_attr_records_attribute_update() -> None:
 def test_tracked_attr_lock_blocks_mutation() -> None:
     sample = SampleTrackedAttr()
 
-    sample.lock("name")
+    sample.tracking_lock("name")
 
     change = _latest_change(sample)
     assert change.extra["action"] == "lock"
@@ -67,8 +67,8 @@ def test_tracked_attr_child_updates_include_parent_location() -> None:
 def test_tracked_attr_unlock_attribute_logs_change() -> None:
     sample = SampleTrackedAttr()
 
-    sample.lock("name")
-    sample.unlock("name")
+    sample.tracking_lock("name")
+    sample.tracking_unlock("name")
 
     change = _latest_change(sample)
     assert change.extra["action"] == "unlock"
@@ -79,8 +79,8 @@ def test_tracked_attr_unlock_attribute_logs_change() -> None:
 def test_tracked_attr_unlock_all_clears_global_lock() -> None:
     sample = SampleTrackedAttr()
 
-    sample.lock()
-    sample.unlock()
+    sample.tracking_lock()
+    sample.tracking_unlock()
 
     change = _latest_change(sample)
     assert change.extra["action"] == "unlock"
@@ -93,7 +93,7 @@ def test_tracked_attr_unlock_all_clears_global_lock() -> None:
 class DeclaredAttr(TrackedAttr):
     """TrackedAttr declaring four monitored fields."""
 
-    _tracking_fields: ClassVar[tuple[str, ...]] = ("a", "b", "c", "d")
+    tracking_fields: ClassVar[tuple[str, ...]] = ("a", "b", "c", "d")
 
     def __init__(self, **kwargs: object) -> None:
         super().__init__(**kwargs)  # type: ignore[arg-type]
@@ -106,7 +106,7 @@ class DeclaredAttr(TrackedAttr):
 class DeclaredChild(DeclaredAttr):
     """Extends the parent's declared fields."""
 
-    _tracking_fields: ClassVar[tuple[str, ...]] = ("e",)
+    tracking_fields: ClassVar[tuple[str, ...]] = ("e",)
 
 
 class DeclaredNoFields(DeclaredAttr):
@@ -116,7 +116,7 @@ class DeclaredNoFields(DeclaredAttr):
 class DeclaredEarly(TrackedAttr):
     """Assigns a declared field before calling super().__init__()."""
 
-    _tracking_fields = ("early",)
+    tracking_fields = ("early",)
 
     def __init__(self) -> None:
         self.early = 5
@@ -126,7 +126,7 @@ class DeclaredEarly(TrackedAttr):
 class DeclaredContainers(TrackedAttr):
     """Declares an empty dict field."""
 
-    _tracking_fields = ("data",)
+    tracking_fields = ("data",)
 
     def __init__(self, **kwargs: object) -> None:
         super().__init__(tracking_auto_convert=True, **kwargs)  # type: ignore[arg-type]
@@ -185,7 +185,7 @@ def test_add_attribute_to_monitor_on_declared_field_is_noop() -> None:
 
 def test_declared_field_with_value_is_locked() -> None:
     obj = DeclaredAttr()
-    obj.lock()
+    obj.tracking_lock()
 
     with pytest.raises(RuntimeError):
         obj.a = 9
@@ -193,7 +193,7 @@ def test_declared_field_with_value_is_locked() -> None:
 
 def test_first_assignment_of_declared_field_while_locked_raises() -> None:
     obj = DeclaredChild()
-    obj.lock()
+    obj.tracking_lock()
 
     with pytest.raises(RuntimeError):
         obj.e = 1
@@ -212,7 +212,7 @@ def test_empty_declared_dict_field_has_no_parent_entries_and_tracks_items() -> N
 class DeclaredNonEmpty(TrackedAttr):
     """Assigns a non-empty dict or list to a declared field after init."""
 
-    _tracking_fields = ("child",)
+    tracking_fields = ("child",)
 
     def __init__(self, value: dict[str, int] | list[int]) -> None:
         super().__init__(tracking_auto_convert=True)
@@ -222,7 +222,7 @@ class DeclaredNonEmpty(TrackedAttr):
 class DeclaredEarlyDict(TrackedAttr):
     """Assigns a non-empty dict to a declared field before super().__init__()."""
 
-    _tracking_fields = ("child",)
+    tracking_fields = ("child",)
 
     def __init__(self) -> None:
         self.child = {"s": 1}
@@ -308,7 +308,7 @@ def test_default_tracked_attr_still_records_init() -> None:
 
 
 class DeclaredNested(TrackedAttr):
-    _tracking_fields = ("child",)
+    tracking_fields = ("child",)
 
     def __init__(self, value: object) -> None:
         super().__init__(tracking_auto_convert=True)
@@ -546,7 +546,7 @@ def test_monitor_unset_twice_registers_once() -> None:
 
 def test_monitor_before_set_global_lock_blocks_first_assignment() -> None:
     obj = MonitorFirst()
-    obj.lock()
+    obj.tracking_lock()
 
     with pytest.raises(RuntimeError):
         obj.a = 1
@@ -556,7 +556,7 @@ def test_monitor_before_set_global_lock_blocks_first_assignment() -> None:
 
 def test_monitor_before_set_attribute_lock_refuses_first_assignment() -> None:
     obj = MonitorFirst()
-    obj.lock("a")
+    obj.tracking_lock("a")
 
     with pytest.raises(RuntimeError):
         obj.a = 1
@@ -601,7 +601,7 @@ def test_monitor_before_set_notifies_observer_on_first_assignment() -> None:
 
 def test_monitor_unset_declared_field_records_nothing_on_first_assignment() -> None:
     class Declared(TrackedAttr):
-        _tracking_fields: ClassVar[tuple[str, ...]] = ("a",)
+        tracking_fields: ClassVar[tuple[str, ...]] = ("a",)
 
     obj = Declared(tracking_record_init=False)
     obj.tracking_add_attribute_to_monitor("a")
@@ -633,7 +633,7 @@ def test_locked_instance_rejects_monitor_added_after_lock() -> None:
     obj: Any = TrackedAttr()
     obj.x = 1
     obj.tracking_add_attribute_to_monitor("x")
-    obj.lock()
+    obj.tracking_lock()
     obj.y = 2
     obj.tracking_add_attribute_to_monitor("y")
     before = len(obj.tracking_changes())
@@ -647,8 +647,8 @@ def test_locked_instance_rejects_monitor_added_after_lock() -> None:
 
 def test_global_lock_then_unlock_one_attribute_still_rejects_write() -> None:
     obj = SampleTrackedAttr()
-    obj.lock()
-    obj.unlock("name")
+    obj.tracking_lock()
+    obj.tracking_unlock("name")
     before = len(obj.tracking_changes())
 
     with pytest.raises(RuntimeError, match="is locked"):
@@ -661,9 +661,9 @@ def test_global_lock_then_unlock_one_attribute_still_rejects_write() -> None:
 
 def test_duplicate_attribute_lock_needs_one_unlock() -> None:
     obj = SampleTrackedAttr()
-    obj.lock("name")
-    obj.lock("name")
-    obj.unlock("name")
+    obj.tracking_lock("name")
+    obj.tracking_lock("name")
+    obj.tracking_unlock("name")
 
     obj.name = "beta"
 
@@ -673,9 +673,9 @@ def test_duplicate_attribute_lock_needs_one_unlock() -> None:
 
 def test_attribute_lock_then_global_lock_and_unlock_fully_unlocks() -> None:
     obj = SampleTrackedAttr()
-    obj.lock("name")
-    obj.lock()
-    obj.unlock()
+    obj.tracking_lock("name")
+    obj.tracking_lock()
+    obj.tracking_unlock()
 
     obj.name = "beta"
     obj.profile = {"score": 2}
@@ -686,12 +686,12 @@ def test_attribute_lock_then_global_lock_and_unlock_fully_unlocks() -> None:
 
 def test_repeated_global_lock_needs_one_unlock() -> None:
     obj = SampleTrackedAttr()
-    obj.lock()
+    obj.tracking_lock()
     with pytest.raises(RuntimeError):
         obj.name = "beta"
-    obj.unlock()
-    obj.lock()
-    obj.unlock()
+    obj.tracking_unlock()
+    obj.tracking_lock()
+    obj.tracking_unlock()
 
     obj.name = "beta"
 
@@ -701,7 +701,7 @@ def test_repeated_global_lock_needs_one_unlock() -> None:
 
 def test_locked_instance_allows_unmonitored_write_without_entry() -> None:
     obj: Any = SampleTrackedAttr()
-    obj.lock()
+    obj.tracking_lock()
     before = len(obj.tracking_changes())
 
     obj.other = 5
@@ -713,7 +713,7 @@ def test_locked_instance_allows_unmonitored_write_without_entry() -> None:
 def test_locked_instance_rejects_pending_name_first_assignment() -> None:
     obj = TrackedAttr()
     obj.tracking_add_attribute_to_monitor("later")
-    obj.lock()
+    obj.tracking_lock()
 
     with pytest.raises(RuntimeError, match="is locked"):
         obj.later = 1
@@ -723,7 +723,7 @@ def test_locked_instance_rejects_pending_name_first_assignment() -> None:
 
 def test_locked_instance_refuses_delete() -> None:
     obj = SampleTrackedAttr()
-    obj.lock()
+    obj.tracking_lock()
     before = len(obj.tracking_changes())
 
     with pytest.raises(RuntimeError, match="is locked"):
@@ -1004,7 +1004,7 @@ def test_attr_monitoring_existing_tracked_child_links_under_attribute_name() -> 
 
 def test_attr_declared_field_with_class_default_is_monitored_at_init() -> None:
     class WithDefault(TrackedAttr):
-        _tracking_fields = ("x",)
+        tracking_fields = ("x",)
         x = 5
 
     obj = WithDefault()
@@ -1018,7 +1018,7 @@ def test_attr_declared_field_with_class_default_is_monitored_at_init() -> None:
 
 def test_first_assignment_of_declared_field_while_locked_message_is_exact() -> None:
     obj = DeclaredChild()
-    obj.lock()
+    obj.tracking_lock()
 
     msg = "DeclaredChild.e is locked and cannot be modified."
     with pytest.raises(RuntimeError, match=rf"^{re.escape(msg)}$"):
@@ -1062,8 +1062,8 @@ def test_attr_delete_before_super_init_is_allowed() -> None:
 def test_attr_whole_object_lock_keeps_child_locked_after_attribute_unlock() -> None:
     obj: Any = _monitored_attr("a")
     obj.a = TrackedDict({"s": 1})
-    obj.lock()
-    obj.unlock("a")
+    obj.tracking_lock()
+    obj.tracking_unlock("a")
 
     assert obj.a._tracking_locked is True
     msg = "TrackedDict is locked and cannot be modified."
@@ -1074,8 +1074,8 @@ def test_attr_whole_object_lock_keeps_child_locked_after_attribute_unlock() -> N
 def test_attr_unlocking_attribute_unlocks_its_child() -> None:
     obj: Any = _monitored_attr("a")
     obj.a = TrackedDict({"s": 1})
-    obj.lock("a")
-    obj.unlock("a")
+    obj.tracking_lock("a")
+    obj.tracking_unlock("a")
 
     assert obj.a._tracking_locked is False
     obj.a["s"] = 2
@@ -1135,7 +1135,7 @@ def test_attr_delete_records_one_remove_entry() -> None:
 
 def test_attr_delete_refused_on_locked_object() -> None:
     holder = Holder()
-    holder.lock()
+    holder.tracking_lock()
     before = len(holder.tracking_changes())
 
     with pytest.raises(RuntimeError, match=r"Holder\.other is locked and cannot be modified\."):
@@ -1147,7 +1147,7 @@ def test_attr_delete_refused_on_locked_object() -> None:
 
 def test_attr_delete_refused_on_locked_attribute() -> None:
     holder = Holder()
-    holder.lock("other")
+    holder.tracking_lock("other")
     before = len(holder.tracking_changes())
 
     with pytest.raises(RuntimeError, match=r"Holder\.other is locked and cannot be modified\."):
@@ -1189,7 +1189,7 @@ def test_attr_unlock_clears_lock_on_unset_attribute() -> None:
     holder.__dict__.pop("other")
     holder._tracking_locked_attributes.add("other")
 
-    holder.unlock("other")
+    holder.tracking_unlock("other")
 
     assert "other" not in holder._tracking_locked_attributes
     holder.other = 9
@@ -1210,7 +1210,7 @@ def test_attr_delete_unset_monitored_attribute_raises_without_entry() -> None:
 def test_attr_delete_unmonitored_attribute_ignores_lock_and_records_nothing() -> None:
     holder = Holder()
     setattr(holder, "plain", 1)  # noqa: B010  # undeclared attribute, not monitored
-    holder.lock()
+    holder.tracking_lock()
     before = len(holder.tracking_changes())
 
     delattr(holder, "plain")

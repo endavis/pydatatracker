@@ -41,7 +41,7 @@ Concurrent mutation of one tree of tracked containers is safe. The choice is rec
 - Reads and iteration of your own data: iterating a tracked `dict` or `list` while another thread
   mutates it can raise, just as a plain `dict` can.
 - Reads of the change history are safe against a concurrent writer: `tracking_changes()`,
-  `changes_since()`, `last_change()`, `tracking_get_formatted_updates()` and a `ChangeCollector`
+  `tracking_changes_since()`, `tracking_last_change()`, `tracking_get_formatted_updates()` and a `ChangeCollector`
   copy the history, retrying if a write lands mid-copy, so they never raise "deque mutated during
   iteration". They take no lock, so a reader never waits for a slow observer; the result is a
   snapshot that may miss a write in flight.
@@ -58,7 +58,7 @@ Concurrent mutation of one tree of tracked containers is safe. The choice is rec
   generator), and of `insert`, `append`, `setdefault` and item assignment. A generator, set,
   `deque`, view or mapping-like argument is read once, up front, into a list or dict. A locked
   container raises `RuntimeError` without reading it.
-- A value made by a `_tracking_convert_item` hook is seen only once the hook has run, inside the
+- A value made by a `tracking_convert_item` hook is seen only once the hook has run, inside the
   mutation, which is when the hook sees the container as before. The hook runs once per stored
   value. If the other tree's lock is free, the link is made at once. If it is busy, the call
   finishes without waiting: the value is stored but not linked yet, and the thread links it, taking

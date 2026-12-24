@@ -17,7 +17,7 @@ def main() -> None:
     for entry in payload.tracking_changes():
         print(entry.extra["action"])
 
-    last = payload.last_change()
+    last = payload.tracking_last_change()
     assert last is not None
     print("last action:", last.extra["action"])
     print("observer saw", len(collector.as_list()), "entries")

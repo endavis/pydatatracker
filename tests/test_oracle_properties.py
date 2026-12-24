@@ -237,13 +237,13 @@ class _OracleMachine(RuleBasedStateMachine):
     @precondition(lambda self: not self.locked)
     @rule()
     def lock(self) -> None:
-        self.tracked.lock()
+        self.tracked.tracking_lock()
         self.locked = True
 
     @precondition(lambda self: self.locked)
     @rule()
     def unlock(self) -> None:
-        self.tracked.unlock()
+        self.tracked.tracking_unlock()
         self.locked = False
 
     # -- invariants

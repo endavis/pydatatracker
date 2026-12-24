@@ -259,7 +259,7 @@ def test_dict_setdefault_whose_hook_sets_the_key_releases_the_default() -> None:
     child = TrackedDict()
 
     class Hooked(TrackedDict):
-        def _tracking_convert_item(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # any value, as the hook does
+        def tracking_convert_item(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # any value, as the hook does
             if location == "k" and not dict.__contains__(self, "k"):
                 dict.__setitem__(self, "k", "set by the hook")
             return value
@@ -280,14 +280,14 @@ class _BoomError(Exception):
 class _FailingList(TrackedList):
     """Raises for a value named ``"boom"``, after earlier items were stored."""
 
-    def _tracking_convert_item(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # any value, as the hook does
+    def tracking_convert_item(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # any value, as the hook does
         if value == "boom":
             raise _BoomError
         return value
 
 
 class _FailingDict(TrackedDict):
-    def _tracking_convert_item(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # any value, as the hook does
+    def tracking_convert_item(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # any value, as the hook does
         if value == "boom":
             raise _BoomError
         return value
@@ -323,14 +323,14 @@ def test_a_hook_that_raises_leaves_no_new_link_and_keeps_old_counts(kind: str) -
 def test_a_hook_that_raises_restores_the_lock_state_of_a_new_child() -> None:
     child = TrackedDict()
     parent = _FailingList()
-    parent.lock()
+    parent.tracking_lock()
     with pytest.raises(RuntimeError):
         parent.append(child)
     assert child._tracking_locked is False
 
-    parent.unlock()
+    parent.tracking_unlock()
     locked_child = TrackedDict()
-    locked_child.lock()
+    locked_child.tracking_lock()
     with pytest.raises(_BoomError):
         parent.extend([locked_child, "boom"])
     assert locked_child._tracking_locked is True
@@ -351,7 +351,7 @@ def test_a_child_a_hook_links_through_tracking_parent_is_unlinked_on_failure() -
     built: list[TrackedDict] = []
 
     class Builder(TrackedList):
-        def _tracking_convert_item(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # any value, as the hook does
+        def tracking_convert_item(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # any value, as the hook does
             if value == "build":
                 child = TrackedDict(tracking_parent=self, tracking_location=location)
                 built.append(child)
@@ -374,7 +374,7 @@ def test_a_child_a_hook_links_through_tracking_parent_is_unlinked_on_failure() -
 
 def test_a_single_append_whose_hook_builds_a_child_then_raises_leaves_no_link() -> None:
     class Builder(TrackedList):
-        def _tracking_convert_item(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # any value, as the hook does
+        def tracking_convert_item(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # any value, as the hook does
             TrackedDict(tracking_parent=self, tracking_location=location)
             raise _BoomError
 
@@ -388,7 +388,7 @@ def test_a_builtin_write_that_fails_after_the_hook_leaves_no_link() -> None:
     child = TrackedDict()
 
     class Shrinking(TrackedList):
-        def _tracking_convert_item(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # any value, as the hook does
+        def tracking_convert_item(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # any value, as the hook does
             if value is child:
                 del self[:]
             return value
@@ -404,7 +404,7 @@ def test_a_nested_store_in_a_hook_keeps_its_child_when_the_outer_call_fails() ->
     nested = TrackedDict()
 
     class Nesting(TrackedList):
-        def _tracking_convert_item(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # any value, as the hook does
+        def tracking_convert_item(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # any value, as the hook does
             if value == "nest":
                 self.append(nested)
                 raise _BoomError
@@ -518,7 +518,7 @@ class _Bag(TrackedAttr):
 
 
 class _Holder(TrackedAttr):
-    _tracking_fields = ("first", "second")
+    tracking_fields = ("first", "second")
 
     first: Any
     second: Any

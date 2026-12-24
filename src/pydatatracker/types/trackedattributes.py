@@ -30,7 +30,7 @@ Features:
 Usage:
     - Instantiate TrackedAttr to create an object that tracks attribute changes.
     - Use `tracking_add_attribute_to_monitor` to start monitoring specific attributes.
-    - Lock and unlock attributes using `lock` and `unlock` methods.
+    - Lock and unlock attributes using `tracking_lock` and `tracking_unlock` methods.
     - Access original values and change logs through provided methods.
 
 Classes:
@@ -39,6 +39,7 @@ Classes:
 """
 
 # Standard Library
+import warnings
 from collections.abc import Callable, Iterator
 from functools import partial
 from typing import Any, ClassVar
@@ -46,11 +47,14 @@ from typing import Any, ClassVar
 # 3rd Party
 # Project
 from ..types._trackbase import (
+    _REMOVAL_RELEASE,
     _SCALAR_TYPES,
     _TREE_MISSING,
     TrackBase,
     _call_context,
+    _deprecated_alias,
     _FlagSteps,
+    _is_deprecated_alias,
     _run_flags,
     _run_lock_notifications,
     _run_tracked,
@@ -59,6 +63,16 @@ from ..types._trackbase import (
 )
 
 _NOT_SET = object()
+
+
+def _held(obj: Any, name: str) -> Any:
+    """Return the value ``obj`` holds under ``name``, or ``_NOT_SET`` if there is none.
+
+    The deprecated ``lock``-style methods are class attributes of every container: one of
+    them is not a value, so a field of that name counts as unset until it is assigned.
+    """
+    value = getattr(obj, name, _NOT_SET)
+    return _NOT_SET if _is_deprecated_alias(value) else value
 
 
 class TrackedAttr(TrackBase):
@@ -71,12 +85,13 @@ class TrackedAttr(TrackBase):
     values of attributes.
 
     Subclasses can declare their monitored fields up front with the
-    ``_tracking_fields`` class variable. Declared fields are monitored from their
+    ``tracking_fields`` class variable (``_tracking_fields`` still works and warns
+    once, when the class is defined). Declared fields are monitored from their
     first assignment without recording a ``start monitoring`` entry; later
     assignments record ``update`` entries as usual. Declared fields are unioned
     across the MRO (parent fields first). A class that declares fields defaults to
     not recording the ``init`` entry; pass ``tracking_record_init=True`` or set
-    ``_tracking_record_init = True`` on the class to keep it. Attributes added
+    ``tracking_record_init = True`` on the class to keep it. Attributes added
     with ``tracking_add_attribute_to_monitor`` still record ``start monitoring``;
     their names may be registered before they are set, and the first assignment
     then records ``start monitoring``.
@@ -84,7 +99,7 @@ class TrackedAttr(TrackBase):
     """
 
     _tracking_kind: ClassVar[_TrackingKind] = "TrackedAttr"
-    _tracking_fields: ClassVar[tuple[str, ...]] = ()
+    tracking_fields: ClassVar[tuple[str, ...]] = ()
     _tracking_declared_fields: ClassVar[tuple[str, ...]] = ()
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
@@ -97,11 +112,14 @@ class TrackedAttr(TrackBase):
         super().__init_subclass__(**kwargs)
         declared: list[str] = []
         for klass in reversed(cls.__mro__):
-            for name in klass.__dict__.get("_tracking_fields", ()):
+            own = klass.__dict__
+            # A plain mixin has only the name it was written with.
+            for name in own.get("tracking_fields", own.get("_tracking_fields", ())):
                 if name not in declared:
                     declared.append(name)
         cls._tracking_declared_fields = tuple(declared)
-        if cls.__dict__.get("_tracking_fields") and "_tracking_record_init" not in cls.__dict__:
+        if cls.__dict__.get("tracking_fields") and "tracking_record_init" not in cls.__dict__:
+            cls.tracking_record_init = False
             cls._tracking_record_init = False
 
     def __init__(
@@ -133,7 +151,7 @@ class TrackedAttr(TrackBase):
             tracking_capture_stack: Whether to capture stack traces for changes.
             tracking_record_init: Whether to record the ``init`` entry. None
                 inherits from the parent, else the class default (False for
-                classes that declare ``_tracking_fields``).
+                classes that declare ``tracking_fields``).
             tracking_max_changes: Cap on stored change entries (oldest dropped); None
                 inherits from the parent, else unbounded.
 
@@ -159,7 +177,7 @@ class TrackedAttr(TrackBase):
         self._tracking_pending_monitor: set[str] = set()
         self._tracking_deleted_attributes: set[str] = set()
         for name in self._tracking_declared_fields:
-            if name in self.__dict__ or hasattr(type(self), name):
+            if name in self.__dict__ or _held(type(self), name) is not _NOT_SET:
                 self._tracking_start_declared_field(name, getattr(self, name))
 
     def _tracking_start_declared_field(self, attribute_name: str, value: Any) -> None:
@@ -336,12 +354,13 @@ class TrackedAttr(TrackBase):
         with _TreeLockHold(self):
             if attribute_name in self._tracking_attributes_to_monitor:
                 return
-            if hasattr(self, attribute_name):
+            held = _held(self, attribute_name)
+            if held is not _NOT_SET:
                 self._tracking_attributes_to_monitor.append(attribute_name)
                 _run_tracked(
                     self,
                     TrackedAttr._tracking_start_monitoring,
-                    (attribute_name, getattr(self, attribute_name)),
+                    (attribute_name, held),
                     {},
                 )
                 return
@@ -462,7 +481,7 @@ class TrackedAttr(TrackBase):
             attribute_name: The attribute name.
 
         Returns:
-            True if the name is monitored or declared in ``_tracking_fields``.
+            True if the name is monitored or declared in ``tracking_fields``.
 
         """
         return (
@@ -519,7 +538,7 @@ class TrackedAttr(TrackBase):
             attribute_name: The name of the attribute to lock.
             seen: ids of nodes already visited.
             forward: Whether the attribute's entry reaches the parents. A whole-object
-                ``lock()`` passes False: its own entry is the summary the parents get.
+                ``tracking_lock()`` passes False: its own entry is the summary the parents get.
 
         Returns:
             The pending change-entry notifications.
@@ -543,7 +562,7 @@ class TrackedAttr(TrackBase):
         """
         self._tracking_locked_attributes.add(attribute_name)
         pending: list[Callable[[], None]] = []
-        value: Any = getattr(self, attribute_name, _NOT_SET)
+        value: Any = _held(self, attribute_name)
         if value is not _NOT_SET and self._tracking_is_trackable(value):
             pending.extend((yield value._tracking_lock_flag_steps(seen)))
         pending.append(
@@ -591,7 +610,7 @@ class TrackedAttr(TrackBase):
             attribute_name: The name of the attribute to unlock.
             seen: ids of nodes already visited.
             forward: Whether the attribute's entry reaches the parents. A whole-object
-                ``unlock()`` passes False: its own entry is the summary the parents get.
+                ``tracking_unlock()`` passes False: its own entry is the summary the parents get.
 
         Returns:
             The pending change-entry notifications.
@@ -616,10 +635,13 @@ class TrackedAttr(TrackBase):
         pending: list[Callable[[], None]] = []
         if attribute_name in self._tracking_locked_attributes:
             self._tracking_locked_attributes.discard(attribute_name)
-            if hasattr(self, attribute_name):
-                value = getattr(self, attribute_name)
-                if self._tracking_is_trackable(value) and not value._tracking_any_parent_locks():
-                    pending.extend((yield value._tracking_unlock_flag_steps(seen)))
+            value = _held(self, attribute_name)
+            if (
+                value is not _NOT_SET
+                and self._tracking_is_trackable(value)
+                and not value._tracking_any_parent_locks()
+            ):
+                pending.extend((yield value._tracking_unlock_flag_steps(seen)))
             pending.append(
                 partial(
                     self._tracking_create_change_locked,
@@ -632,7 +654,7 @@ class TrackedAttr(TrackBase):
             )
         return pending
 
-    def lock(self, attribute_name: str = "") -> None:
+    def tracking_lock(self, attribute_name: str = "") -> None:
         """Lock specified attributes to prevent modifications.
 
         This method locks the given attribute or all monitored attributes that
@@ -664,6 +686,28 @@ class TrackedAttr(TrackBase):
             with _TreeLockHold(self):
                 _run_lock_notifications(self, self._tracking_lock_flags(set()), "lock()")
 
+    @_deprecated_alias
+    def lock(self, attribute_name: str = "") -> None:
+        """Deprecated: use ``tracking_lock``.
+
+        The same arguments, behavior and errors. It warns with ``DeprecationWarning``
+        and goes from 0.4.0 at the earliest. The name is free for your own attribute:
+        a field or attribute called ``lock`` shadows this method, and the package never
+        calls it. A subclass that overrides it is not called by the package either;
+        override ``tracking_lock``.
+
+        Args:
+            attribute_name: See ``tracking_lock``.
+
+        """
+        warnings.warn(
+            f"lock() is deprecated; use tracking_lock() (removal no earlier than "
+            f"{_REMOVAL_RELEASE})",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        self.tracking_lock(attribute_name)
+
     def _tracking_lock_flags(self, seen: set[int]) -> list[Callable[[], None]]:
         """Set the whole-object flags; run no user code.
 
@@ -691,7 +735,7 @@ class TrackedAttr(TrackBase):
         seen.add(id(self))
         pending: list[Callable[[], None]] = []
         for attribute in self._tracking_attributes_to_monitor:
-            if hasattr(self, attribute):
+            if _held(self, attribute) is not _NOT_SET:
                 pending.extend(
                     (
                         yield from self._tracking_lock_attribute_flag_steps(
@@ -705,16 +749,16 @@ class TrackedAttr(TrackBase):
         )
         return pending
 
-    def unlock(self, attribute_name: str = "") -> None:
+    def tracking_unlock(self, attribute_name: str = "") -> None:
         """Unlock specified attributes to allow modifications.
 
         This method unlocks the given attribute or all monitored attributes,
         enabling changes to their values. Every flag is cleared before any
         observer failure is raised.
 
-        ``lock()`` protects the whole tree, so the whole-object form (no
+        ``tracking_lock()`` protects the whole tree, so the whole-object form (no
         ``attribute_name``) cannot unlock this object while a parent locks it.
-        ``unlock("name")`` is not refused: it clears that attribute's own lock, and
+        ``tracking_unlock("name")`` is not refused: it clears that attribute's own lock, and
         leaves the attribute's value locked while another parent still locks it. If a
         parent locks this object, the object stays locked, so writes to the attribute
         are still rejected.
@@ -739,6 +783,26 @@ class TrackedAttr(TrackBase):
             with _TreeLockHold(self):
                 self._tracking_check_unlock_allowed()
                 self._tracking_unlock_unchecked()
+
+    @_deprecated_alias
+    def unlock(self, attribute_name: str = "") -> None:
+        """Deprecated: use ``tracking_unlock``.
+
+        The same arguments, behavior and errors. It warns with ``DeprecationWarning``
+        and goes from 0.4.0 at the earliest. See ``lock`` for the name's use as your own
+        attribute and for overrides.
+
+        Args:
+            attribute_name: See ``tracking_unlock``.
+
+        """
+        warnings.warn(
+            f"unlock() is deprecated; use tracking_unlock() (removal no earlier than "
+            f"{_REMOVAL_RELEASE})",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        self.tracking_unlock(attribute_name)
 
     def _tracking_unlock_flags(self, seen: set[int]) -> list[Callable[[], None]]:
         """Clear the whole-object flags; run no user code.
@@ -801,7 +865,7 @@ class TrackedAttr(TrackBase):
 
         Raises:
             RuntimeError: If the attribute is locked, or the whole object is locked
-                (``lock()``), and the attribute is monitored. Nothing is stored or
+                (``tracking_lock()``), and the attribute is monitored. Nothing is stored or
                 logged. An unmonitored attribute can still be assigned.
 
         """
@@ -856,14 +920,11 @@ class TrackedAttr(TrackBase):
                 f"{self.__class__.__name__}.{attribute_name} is locked and cannot be modified."
             )
 
-        try:
-            original_value = getattr(self, attribute_name)
-        except AttributeError:
-            if attribute_name in self._tracking_pending_monitor:
-                self._tracking_pending_monitor.discard(attribute_name)
-                self._tracking_start_monitoring(attribute_name, value)
-                return
-            original_value = _NOT_SET
+        original_value = _held(self, attribute_name)
+        if original_value is _NOT_SET and attribute_name in self._tracking_pending_monitor:
+            self._tracking_pending_monitor.discard(attribute_name)
+            self._tracking_start_monitoring(attribute_name, value)
+            return
 
         is_tracking = self._tracking_is_tracking_attribute(attribute_name)
         if is_tracking:
@@ -976,9 +1037,8 @@ class TrackedAttr(TrackBase):
         left = self._tracking_attributes_to_monitor[:]
         for attribute_name in self._tracking_attributes_to_monitor:
             left.remove(attribute_name)
-            try:
-                value = getattr(self, attribute_name)
-            except AttributeError:
+            value = _held(self, attribute_name)
+            if value is _NOT_SET:
                 # Equivalent mutants (#180): The only consumer skips non-trackable values, and None
                 # is non-trackable too.
                 value = _TREE_MISSING  # pragma: no mutate

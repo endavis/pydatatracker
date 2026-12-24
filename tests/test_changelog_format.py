@@ -233,7 +233,7 @@ def test_format_detailed_stack_truncation() -> None:
 def _mutate_from_named_function() -> ChangeLogEntry:
     d = TrackedDict(tracking_capture_stack=True)
     d["status"] = "ready"
-    entry = d.last_change()
+    entry = d.tracking_last_change()
     assert entry is not None
     return entry
 
@@ -255,7 +255,7 @@ def test_stack_limit_counts_caller_frames_only() -> None:
 
     d = TrackedDict(tracking_capture_stack=True)
     deep(d, 40)
-    entry = d.last_change()
+    entry = d.tracking_last_change()
     assert entry is not None
     assert len(entry.stack) == 25
 
@@ -268,7 +268,7 @@ def test_file_with_package_name_in_path_is_not_skipped(tmp_path: Path) -> None:
         "from pydatatracker import TrackedDict\n"
         "def business(d):\n    d['a'] = 1\n"
         "def run():\n    d = TrackedDict(tracking_capture_stack=True)\n"
-        "    business(d)\n    return d.last_change()\n"
+        "    business(d)\n    return d.tracking_last_change()\n"
     )
     namespace: dict[str, Any] = {}
     exec(compile(script.read_text(), str(script), "exec"), namespace)

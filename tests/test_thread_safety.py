@@ -361,10 +361,10 @@ def test_rolled_back_children_keep_the_lock() -> None:
     created: list[Any] = []
 
     class Failing(TrackedDict):
-        def _tracking_convert_item(self, value: object, location: object = "") -> object:
+        def tracking_convert_item(self, value: object, location: object = "") -> object:
             if value == "boom":
                 raise ValueError("boom")
-            converted = super()._tracking_convert_item(value, location)
+            converted = super().tracking_convert_item(value, location)
             created.append(converted)
             return converted
 
@@ -384,7 +384,7 @@ def test_rolled_back_children_keep_the_lock() -> None:
 
 def test_lock_released_after_locked_container_error() -> None:
     d = TrackedDict()
-    d.lock()
+    d.tracking_lock()
     with pytest.raises(RuntimeError):
         d["a"] = 1
     assert _lock_free_elsewhere(d._tracking_tree_lock)
@@ -411,7 +411,7 @@ def test_lock_released_after_mutator_error() -> None:
 
 def test_lock_released_after_attr_locked_error() -> None:
     holder = Holder()
-    holder.lock("a")
+    holder.tracking_lock("a")
     with pytest.raises(RuntimeError):
         holder.a = 2
     assert _lock_free_elsewhere(holder._tracking_tree_lock)
@@ -800,7 +800,7 @@ def test_no_second_tree_lock_is_waited_for_while_one_is_held(
 )
 def test_locked_dict_does_not_consume_the_iterable(call: Callable[[Any, Any], None]) -> None:
     d = TrackedDict()
-    d.lock()
+    d.tracking_lock()
     consumed: list[int] = []
 
     def gen() -> Iterator[tuple[str, int]]:
@@ -824,7 +824,7 @@ def test_locked_dict_does_not_consume_the_iterable(call: Callable[[Any, Any], No
 )
 def test_locked_list_does_not_consume_the_iterable(call: Callable[[Any, Any], None]) -> None:
     li = TrackedList()
-    li.lock()
+    li.tracking_lock()
     consumed: list[int] = []
 
     def gen() -> Iterator[int]:
@@ -968,17 +968,17 @@ def test_observer_storing_a_node_across_trees_links_and_merges_the_locks() -> No
 
 
 class _RejectTrackedList(TrackedList):
-    def _tracking_convert_item(self, value: object, location: object = "") -> object:
+    def tracking_convert_item(self, value: object, location: object = "") -> object:
         if isinstance(value, TrackBase):
             raise TypeError("tracked rejected")
-        return super()._tracking_convert_item(value, location)
+        return super().tracking_convert_item(value, location)
 
 
 class _RejectTrackedDict(TrackedDict):
-    def _tracking_convert_item(self, value: object, location: object = "") -> object:
+    def tracking_convert_item(self, value: object, location: object = "") -> object:
         if isinstance(value, TrackBase):
             raise TypeError("tracked rejected")
-        return super()._tracking_convert_item(value, location)
+        return super().tracking_convert_item(value, location)
 
 
 def _assert_merged_not_child(parent: TrackBase, other: TrackBase) -> None:

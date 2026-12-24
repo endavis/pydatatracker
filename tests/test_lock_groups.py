@@ -384,9 +384,9 @@ def _count_merges(monkeypatch: pytest.MonkeyPatch) -> list[int]:
 
 
 class _Declared(TrackedAttr):
-    """TrackedAttr whose attribute is declared in ``_tracking_fields``."""
+    """TrackedAttr whose attribute is declared in ``tracking_fields``."""
 
-    _tracking_fields: ClassVar[tuple[str, ...]] = ("data",)
+    tracking_fields: ClassVar[tuple[str, ...]] = ("data",)
     data: Any
 
     def __init__(self) -> None:

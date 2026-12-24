@@ -1,4 +1,4 @@
-"""``TrackedAttr.lock(name)`` validation and original values of monitored attributes."""
+"""``TrackedAttr.tracking_lock(name)`` validation and original values of monitored attributes."""
 
 import copy
 import pickle
@@ -13,7 +13,7 @@ from pydatatracker import TrackedAttr, TrackedDict
 class Declared(TrackedAttr):
     """Declares ``hp`` and ``mp``; only ``hp`` is assigned."""
 
-    _tracking_fields: ClassVar[tuple[str, ...]] = ("hp", "mp")
+    tracking_fields: ClassVar[tuple[str, ...]] = ("hp", "mp")
 
     def __init__(self) -> None:
         super().__init__()
@@ -48,7 +48,7 @@ def test_lock_unmonitored_name_raises_and_changes_nothing(name: str) -> None:
     obj: Any = Added()
     before = len(obj.tracking_changes())
     with pytest.raises(ValueError, match="not a monitored attribute"):
-        obj.lock(name)
+        obj.tracking_lock(name)
     assert len(obj.tracking_changes()) == before
     assert not obj._tracking_locked_attributes
     obj.mp = 99
@@ -58,41 +58,41 @@ def test_lock_unmonitored_name_raises_and_changes_nothing(name: str) -> None:
 def test_lock_name_that_does_not_exist_raises() -> None:
     obj: Any = Added()
     with pytest.raises(ValueError, match="'ghost'"):
-        obj.lock("ghost")
+        obj.tracking_lock("ghost")
 
 
 @pytest.mark.parametrize("cls", [Declared, Added])
 def test_unlock_unmonitored_name_raises(cls: type[TrackedAttr]) -> None:
     obj: Any = cls()
     with pytest.raises(ValueError, match="not a monitored attribute"):
-        obj.unlock("ghost")
+        obj.tracking_unlock("ghost")
 
 
 def test_unlock_monitored_name_that_is_not_locked_is_a_no_op() -> None:
     obj: Any = Added()
     before = len(obj.tracking_changes())
-    obj.unlock("hp")
+    obj.tracking_unlock("hp")
     assert len(obj.tracking_changes()) == before
 
 
 def test_lock_declared_unset_field_refuses_first_assignment() -> None:
     obj: Any = Declared()
-    obj.lock("mp")
-    assert obj.last_change().extra["action"] == "lock"
+    obj.tracking_lock("mp")
+    assert obj.tracking_last_change().extra["action"] == "lock"
     with pytest.raises(RuntimeError):
         obj.mp = 1
     assert not hasattr(obj, "mp")
-    obj.unlock("mp")
+    obj.tracking_unlock("mp")
     obj.mp = 1
     assert obj.mp == 1
 
 
 def test_lock_added_unset_name_refuses_first_assignment() -> None:
     obj: Any = Added()
-    obj.lock("late")
+    obj.tracking_lock("late")
     with pytest.raises(RuntimeError):
         obj.late = 1
-    obj.unlock("late")
+    obj.tracking_unlock("late")
     obj.late = 1
     assert "start monitoring" in _actions(obj)
 
@@ -101,25 +101,25 @@ def test_lock_added_unset_name_refuses_first_assignment() -> None:
 def test_lock_deleted_name_refuses_reassignment(cls: type[TrackedAttr]) -> None:
     obj: Any = cls()
     del obj.hp
-    obj.lock("hp")
+    obj.tracking_lock("hp")
     with pytest.raises(RuntimeError):
         obj.hp = 1
 
 
 def test_unlock_all_clears_the_lock_on_an_unset_declared_field() -> None:
     obj: Any = Declared()
-    obj.lock("mp")
-    obj.unlock()
+    obj.tracking_lock("mp")
+    obj.tracking_unlock()
     obj.mp = 1
     assert obj.mp == 1
 
 
 def test_lock_all_leaves_unset_names_to_the_whole_object_lock() -> None:
     obj: Any = Declared()
-    obj.lock()
+    obj.tracking_lock()
     with pytest.raises(RuntimeError):
         obj.mp = 1
-    obj.unlock()
+    obj.tracking_unlock()
     obj.mp = 1
 
 
@@ -184,13 +184,13 @@ def test_copy_carries_originals_deleted_names_and_locks(duplicate: Callable[[Any
     obj.hp = 5
     obj.late = 7
     del obj.late
-    obj.lock("hp")
+    obj.tracking_lock("hp")
     clone = duplicate(obj)
     assert clone.tracking_get_original_value("hp") == 10
     assert clone.tracking_get_original_value("late") == 7
     assert clone._tracking_deleted_attributes == {"late"}
     assert clone._tracking_is_locked_attribute("hp")
-    clone.unlock("hp")
+    clone.tracking_unlock("hp")
     clone.late = 9
     assert clone.tracking_get_original_value("late") == 7
     assert clone._tracking_deleted_attributes == set()

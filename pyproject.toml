@@ -323,6 +323,7 @@ pytest_add_cli_args_test_selection = [
     "tests/test_code_smells.py",
     "tests/test_config.py",
     "tests/test_constructor_options.py",
+    "tests/test_public_names.py",
     "tests/test_convert_item_hook.py",
     "tests/test_deep_input.py",
     "tests/test_cycle_relink.py",

@@ -272,7 +272,7 @@ def test_bench_children_dict_lock_unlock(benchmark: Any, size: int) -> None:
     root = _child_dict(size)
 
     def cycle() -> None:
-        root.lock()
-        root.unlock()
+        root.tracking_lock()
+        root.tracking_unlock()
 
     benchmark(cycle)

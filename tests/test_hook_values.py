@@ -38,7 +38,7 @@ class HookDict(TrackedDict):
         self.fail_on: object = None
         super().__init__(*args, **kwargs)
 
-    def _tracking_convert_item(self, value: object, location: object = "") -> object:
+    def tracking_convert_item(self, value: object, location: object = "") -> object:
         self.calls.append(value)
         if self.gate is not None and value == SENTINEL:
             self.gate()
@@ -62,7 +62,7 @@ class HookList(TrackedList):
         self.fail_on: object = None
         super().__init__(*args, **kwargs)
 
-    def _tracking_convert_item(self, value: object, location: object = "") -> object:
+    def tracking_convert_item(self, value: object, location: object = "") -> object:
         self.calls.append(value)
         if self.gate is not None and value == SENTINEL:
             self.gate()
@@ -74,7 +74,7 @@ class HookList(TrackedList):
 class HookAttr(TrackedAttr):
     """Attribute holder whose conversion turns ``SENTINEL`` into ``target``."""
 
-    _tracking_fields: ClassVar[tuple[str, ...]] = ("field",)
+    tracking_fields: ClassVar[tuple[str, ...]] = ("field",)
 
     def __init__(self, *, target: TrackBase | None = None) -> None:
         self.target = target
@@ -443,28 +443,28 @@ def test_repeated_cross_link_races_with_hooks_complete(lock_watch: list[str]) ->
 class NestedList(HookList):
     """List whose hook appends a value of the other tree to itself, once."""
 
-    def _tracking_convert_item(self, value: object, location: object = "") -> object:
+    def tracking_convert_item(self, value: object, location: object = "") -> object:
         if value == "outer" and not getattr(self, "busy", False):
             self.busy = True
             TrackedList.append(self, SENTINEL)
-        return super()._tracking_convert_item(value, location)
+        return super().tracking_convert_item(value, location)
 
 
 class NestedDict(HookDict):
     """Dict whose hook stores a value of the other tree under another key, once."""
 
-    def _tracking_convert_item(self, value: object, location: object = "") -> object:
+    def tracking_convert_item(self, value: object, location: object = "") -> object:
         if value == "outer" and not getattr(self, "busy", False):
             self.busy = True
             TrackedDict.__setitem__(self, "inner", SENTINEL)
-        return super()._tracking_convert_item(value, location)
+        return super().tracking_convert_item(value, location)
 
 
 class WrappingList(HookList):
     """List whose hook returns a new container that holds a value of the other tree."""
 
-    def _tracking_convert_item(self, value: object, location: object = "") -> object:
-        super()._tracking_convert_item(value, location)
+    def tracking_convert_item(self, value: object, location: object = "") -> object:
+        super().tracking_convert_item(value, location)
         return TrackedDict(child=self.target) if value == "wrap" else value
 
 
@@ -554,7 +554,7 @@ def test_a_declared_field_set_before_construction_links_without_a_second_wait(
     _parent_root, parent = _tree_with("p")
 
     class Early(TrackedAttr):
-        _tracking_fields = ("field",)
+        tracking_fields = ("field",)
 
         def __init__(self, **kwargs: Any) -> None:  # noqa: ANN401  # forwarded
             self.field = foreign
@@ -667,7 +667,7 @@ def test_a_dict_call_that_fails_after_a_deferred_link_leaves_nothing(
 def test_a_locked_container_refuses_before_the_hook_runs() -> None:
     _foreign_root, foreign = _tree_with()
     owner = HookList(target=foreign)
-    owner.lock()
+    owner.tracking_lock()
     with pytest.raises(RuntimeError, match="locked"):
         owner.append(SENTINEL)
     assert owner.calls == []
@@ -743,7 +743,7 @@ def test_a_link_that_fails_to_settle_does_not_hold_back_the_next(
     targets = {"first": first, "second": second}
 
     class TwoTargets(TrackedList):
-        def _tracking_convert_item(self, value: Any, location: object = "") -> object:  # noqa: ANN401  # any stored value
+        def tracking_convert_item(self, value: Any, location: object = "") -> object:  # noqa: ANN401  # any stored value
             return targets[value]
 
     owner = TwoTargets()

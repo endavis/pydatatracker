@@ -9,6 +9,8 @@ from pathlib import Path
 from .observers import ConfigKeyError, build_observer_from_config
 from .utils.changelog import ChangeLogEntry
 
+__all__ = ["load_observers_from_json"]
+
 
 def load_observers_from_json(path: str | Path) -> list[Callable[[ChangeLogEntry], None]]:
     """Load observer configs from a JSON file."""

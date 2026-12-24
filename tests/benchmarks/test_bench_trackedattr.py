@@ -50,7 +50,7 @@ def test_bench_trackedattr_update(benchmark: Any) -> None:
 class _Declared(TrackedAttr):
     """TrackedAttr declaring the same four fields up front."""
 
-    _tracking_fields = ("a", "b", "c", "d")
+    tracking_fields = ("a", "b", "c", "d")
 
     def __init__(self) -> None:
         super().__init__()

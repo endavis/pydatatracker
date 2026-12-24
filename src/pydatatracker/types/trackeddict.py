@@ -454,7 +454,7 @@ class TrackedDict(TrackBase, dict):
             >>> value = tracked.setdefault('b', 2)  # Sets default and tracks
             >>> value = tracked.setdefault('a', 3)  # Returns existing value
 
-        A key that is already present, or that a ``_tracking_convert_item`` hook stored
+        A key that is already present, or that a ``tracking_convert_item`` hook stored
         itself, records nothing.
 
         """

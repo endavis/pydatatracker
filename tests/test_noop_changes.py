@@ -103,7 +103,7 @@ def test_dict_update_with_a_new_key_still_records() -> None:
 
 def test_setdefault_whose_hook_stored_the_key_records_nothing() -> None:
     class _Hooked(TrackedDict):
-        def _tracking_convert_item(self, value: object, location: object = "") -> object:
+        def tracking_convert_item(self, value: object, location: object = "") -> object:
             dict.__setitem__(self, location, "set by the hook")
             return value
 

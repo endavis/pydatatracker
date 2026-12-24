@@ -23,9 +23,9 @@ from pydatatracker.utils.changelog import ChangeLogEntry
 
 
 class _Declared(TrackedAttr):
-    """A ``TrackedAttr`` whose monitored attribute is declared in ``_tracking_fields``."""
+    """A ``TrackedAttr`` whose monitored attribute is declared in ``tracking_fields``."""
 
-    _tracking_fields = ("kid",)
+    tracking_fields = ("kid",)
 
 
 class _Added(TrackedAttr):
@@ -290,7 +290,7 @@ def test_remove_of_a_missing_item_raises_the_builtin_error() -> None:
 
 def _locked_child_with_failing_observer() -> TrackedDict:
     child = TrackedDict()
-    child.lock()
+    child.tracking_lock()
     child.tracking_add_observer(_boom)
     return child
 
@@ -358,10 +358,10 @@ def test_child_observer_failure_leaves_the_child_stored_and_linked(kind: str) ->
 
 def test_a_failing_conversion_hook_undoes_the_batch_and_the_child_lock() -> None:
     class _Refuses(TrackedList):
-        def _tracking_convert_item(self, value: object, location: object = "") -> object:
+        def tracking_convert_item(self, value: object, location: object = "") -> object:
             if value == "bad":
                 raise TypeError("bad value")
-            return super()._tracking_convert_item(value, location)
+            return super().tracking_convert_item(value, location)
 
     child = _locked_child_with_failing_observer()
     parent = _Refuses()
@@ -544,10 +544,10 @@ def test_several_failures_become_an_exception_group() -> None:
 
 def test_a_body_that_raises_wins_over_observer_failures() -> None:
     class _Fails(TrackedList):
-        def _tracking_convert_item(self, value: object, location: object = "") -> object:
+        def tracking_convert_item(self, value: object, location: object = "") -> object:
             if value == "bad":
                 raise TypeError("bad value")
-            return super()._tracking_convert_item(value, location)
+            return super().tracking_convert_item(value, location)
 
     child = _locked_child_with_failing_observer()
     parent = _Fails()
@@ -605,7 +605,7 @@ def test_lock_records_every_entry_before_the_first_observer_runs() -> None:
         lambda e: seen.append((_size(child) - child_before, _size(parent) - parent_before))
     )
 
-    parent.lock()
+    parent.tracking_lock()
 
     # the child's entry and the parent's one summary entry are all there
     assert seen[0] == (1, 1)
@@ -616,12 +616,12 @@ def test_unlock_records_every_entry_before_the_first_observer_runs() -> None:
     child = TrackedDict()
     parent = TrackedDict()
     parent["c"] = child
-    parent.lock()
+    parent.tracking_lock()
     parent_before = _size(parent)
     seen: list[int] = []
     child.tracking_add_observer(lambda e: seen.append(_size(parent) - parent_before))
 
-    parent.unlock()
+    parent.tracking_unlock()
 
     assert seen[0] == 1  # the parent's one summary entry is there
 
@@ -633,7 +633,7 @@ def test_lock_failures_keep_their_group_message() -> None:
     second.tracking_add_observer(_boom)
 
     with pytest.raises(ExceptionGroup, match=r"observers raised during lock\(\)"):
-        parent.lock()
+        parent.tracking_lock()
 
 
 @pytest.mark.parametrize("kind", ["list", "dict"])
