@@ -26,6 +26,9 @@ Concurrent mutation of one tree of tracked containers is safe. The choice is rec
   the group that was merged away re-checks once it has the lock and moves to the surviving one.
   Merged trees run serially from then on. Only this lock step takes constant time: the cycle check
   and the recorded `repr` of a link still walk the linked subtree.
+- A value stored while it would close a cycle waits unlinked; a removal in the tree re-checks it
+  under the same lock, and links it without waiting for a second tree lock because both ends
+  already share the group. With nothing waiting, a removal pays one attribute read.
 - Every mutating call holds the lock from the lock check to the last observer, so the mutation, its
   history entry and its forwarding to parents are one step. Mutations of one tree are serialised.
 - Separate trees have separate locks and run in parallel.

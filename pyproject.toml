@@ -324,6 +324,8 @@ pytest_add_cli_args_test_selection = [
     "tests/test_config.py",
     "tests/test_constructor_options.py",
     "tests/test_convert_item_hook.py",
+    "tests/test_deep_input.py",
+    "tests/test_cycle_relink.py",
     "tests/test_copy_semantics.py",
     "tests/test_dead_parents.py",
     "tests/test_exporters.py",

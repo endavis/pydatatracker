@@ -50,6 +50,7 @@ from ._trackbase import (
     _SCALAR_TYPES,
     TrackBase,
     _call_context,
+    _tracking_populate,
     _TrackingKind,
     check_lock,
     materialises_iterables,
@@ -150,8 +151,17 @@ class TrackedDict(TrackBase, dict):
         per-item change entries; only the container's own ``init`` entry is logged.
 
         """
+        _tracking_populate(self)
+
+    def _tracking_convert_steps(self) -> Iterator[None]:
+        """Convert and store the values one at a time, yielding after each.
+
+        ``_tracking_populate`` drives this, filling child containers between steps, so
+        nested input does not recurse one level per container.
+        """
         for key, value in list(dict.items(self)):
             dict.__setitem__(self, key, self._tracking_store_item(value, key))
+            yield
 
     def _tracking_held_values(self) -> Iterable[Any]:
         """Return every value, one per key."""
