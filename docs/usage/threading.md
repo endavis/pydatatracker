@@ -33,8 +33,13 @@ Concurrent mutation of one tree of tracked containers is safe. The choice is rec
 
 ## What is not locked
 
-- Reads and iteration. This includes `tracking_changes()` while another thread mutates: a capped
-  history can raise "deque mutated during iteration", just as a plain `dict` can.
+- Reads and iteration of your own data: iterating a tracked `dict` or `list` while another thread
+  mutates it can raise, just as a plain `dict` can.
+- Reads of the change history are safe against a concurrent writer: `tracking_changes()`,
+  `changes_since()`, `last_change()`, `tracking_get_formatted_updates()` and a `ChangeCollector`
+  copy the history, retrying if a write lands mid-copy, so they never raise "deque mutated during
+  iteration". They take no lock, so a reader never waits for a slow observer; the result is a
+  snapshot that may miss a write in flight.
 
 ## Unsupported
 

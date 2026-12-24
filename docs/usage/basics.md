@@ -333,7 +333,9 @@ mutation and its change entry are already committed when this happens, so do not
 `KeyboardInterrupt` and other `BaseException`s propagate at once.
 
 `async_queue_observer` pushes changes onto an `asyncio.Queue`, and `telemetry_observer()` wraps a
-Prometheus-compatible counter to increment labels per action. Observer lists can also be defined
+Prometheus-compatible counter to increment labels per action. With no argument it shares one
+`pydatatracker_changes` counter per process and needs `prometheus_client`, which this package does
+not install: add it yourself or pass your own counter. Observer lists can also be defined
 in JSON and loaded with `pydatatracker.config.load_observers_from_json`.
 
 ### Exporters

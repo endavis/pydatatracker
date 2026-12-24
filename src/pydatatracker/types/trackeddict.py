@@ -1,9 +1,9 @@
-# Project: bastproxy
+# Project: pydatatracker
 # Filename: pydatatracker/types/trackeddict.py
 #
 # File Description: Holds a dictionary implementation with change tracking.
 #
-# Docstrings last checked and updated: 12/19/2024
+# Docstrings last checked and updated: 12/24/2026
 #
 # By: Bast
 """A dictionary implementation with change tracking capabilities.
@@ -266,7 +266,8 @@ class TrackedDict(TrackBase, dict):
 
         """
         ctx = _call_context(self)
-        if not dict.__contains__(self, key):
+        # An empty dict never hashes the key, so an unhashable key is missing, as in ``dict``.
+        if dict.__len__(self) == 0 or not dict.__contains__(self, key):
             if default is _MISSING:
                 raise KeyError(key)
             return default  # no-op: leave "action" unset so nothing is recorded
@@ -334,6 +335,8 @@ class TrackedDict(TrackBase, dict):
 
         """
         ctx = _call_context(self)
+        if len(args) > 1:
+            raise TypeError(f"update expected at most 1 argument, got {len(args)}")
         removed_items: list[Hashable] = []
         transformed_data: dict[Hashable, Any] = {}
         incoming = dict(*args, **kwargs)

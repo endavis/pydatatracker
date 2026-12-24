@@ -1,9 +1,9 @@
-# Project: bastproxy
+# Project: pydatatracker
 # Filename: pydatatracker/types/trackedlist.py
 #
 # File Description: Holds a list implementation with change tracking.
 #
-# Docstrings last checked and updated: 12/19/2024
+# Docstrings last checked and updated: 12/24/2026
 #
 # By: Bast
 """Module for monitoring and managing a list with tracking capabilities.
@@ -415,7 +415,13 @@ class TrackedList(TrackBase, list):
 
         """
         ctx = _call_context(self)
-        count = operator.index(n)
+        try:
+            count = operator.index(n)
+        except TypeError:
+            # The message the ``*=`` operator gives on a list.
+            raise TypeError(
+                f"can't multiply sequence by non-int of type '{type(n).__name__}'"
+            ) from None
         old_items = list(list.__iter__(self))
         if count <= 0:
             list.clear(self)
@@ -582,7 +588,7 @@ class TrackedList(TrackBase, list):
 
     @check_lock
     @track_changes
-    def sort(self, key: Callable | None = None, reverse: bool = False) -> None:
+    def sort(self, *, key: Callable | None = None, reverse: bool = False) -> None:
         """Sort the tracked list.
 
         This method sorts the tracked list in place, updating the tracking context
@@ -592,6 +598,10 @@ class TrackedList(TrackBase, list):
         the old indexes in their new order, so ``new = [old[i] for i in value]``, and whose
         ``location`` lists every index, e.g. ``"0,1,2"``. A sort that changes nothing
         records no entry.
+
+        ``key`` and ``reverse`` are keyword-only, as for ``list.sort``. If a key call or a
+        comparison raises, the list is left unchanged and no entry is recorded; the builtin
+        may leave the list partly sorted.
 
         Args:
             key: A function that serves as a key for the sort comparison.

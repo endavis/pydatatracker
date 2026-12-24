@@ -66,3 +66,33 @@ def test_load_observers_from_json_reads_utf8(
 
     assert encodings == ["utf-8"]
     assert target.exists()
+
+
+def test_load_observers_error_names_entry_index_and_type(tmp_path: Path) -> None:
+    cfg_path = tmp_path / "observers.json"
+    cfg_path.write_text(
+        json.dumps([{"type": "change_collector"}, {"type": "json_file", "options": {}}])
+    )
+    with pytest.raises(
+        KeyError,
+        match=r"observer config entry 1 \(type 'json_file'\): observer type 'json_file': "
+        r"missing required key 'path'",
+    ):
+        load_observers_from_json(cfg_path)
+
+
+def test_load_observers_unknown_type_keeps_value_error(tmp_path: Path) -> None:
+    cfg_path = tmp_path / "observers.json"
+    cfg_path.write_text(json.dumps([{"type": "bogus"}]))
+    with pytest.raises(
+        ValueError,
+        match=r"^observer config entry 0 \(type 'bogus'\): unknown observer type: bogus$",
+    ):
+        load_observers_from_json(cfg_path)
+
+
+def test_load_observers_non_dict_entry_is_named(tmp_path: Path) -> None:
+    cfg_path = tmp_path / "observers.json"
+    cfg_path.write_text(json.dumps([3]))
+    with pytest.raises(TypeError, match=r"observer config entry 0 \(type 'int'\)"):
+        load_observers_from_json(cfg_path)

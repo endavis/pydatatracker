@@ -71,7 +71,7 @@ def test_collector_call_appends_in_order_and_last() -> None:
     assert collector.last() is third
     assert len(collector) == 3
     assert collector
-    assert [*collector] == [first, second, third]  # type: ignore[misc]
+    assert [*collector] == [first, second, third]
 
 
 def test_collector_capacity_is_fifo() -> None:
@@ -390,3 +390,43 @@ def test_build_kafka_exporter(fake_module: types.ModuleType) -> None:
 def test_build_unknown_observer_type_message() -> None:
     with pytest.raises(ValueError, match=r"^unknown observer type: bogus$"):
         build_observer_from_config({"type": "bogus"})
+
+
+# --- config error messages ---
+
+
+def test_config_without_type_names_the_problem() -> None:
+    with pytest.raises(KeyError, match=r"^'?observer config has no 'type' key'?$"):
+        build_observer_from_config({"options": {}})
+
+
+def test_config_missing_option_names_type_and_key() -> None:
+    with pytest.raises(KeyError, match=r"observer type 'json_file': missing required key 'path'"):
+        build_observer_from_config({"type": "json_file"})
+
+
+def test_config_missing_nested_observer_is_named() -> None:
+    with pytest.raises(
+        KeyError, match=r"observer type 'filtered': missing required key 'observer'"
+    ):
+        build_observer_from_config({"type": "filtered"})
+
+
+def test_config_callable_path_without_dot_is_a_value_error() -> None:
+    with pytest.raises(
+        ValueError, match=r"callable path must look like 'module.attr', got 'nodots'"
+    ):
+        build_observer_from_config(
+            {"type": "http_exporter", "options": {"post_callable": "nodots", "url": "u"}}
+        )
+
+
+def test_resolve_callable_errors_name_the_path() -> None:
+    with pytest.raises(
+        ModuleNotFoundError, match=r"cannot import 'no_such_module_xyz'.*'no_such_module_xyz.attr'"
+    ):
+        _resolve_callable("no_such_module_xyz.attr")
+    with pytest.raises(
+        AttributeError, match=r"module 'os.path' has no attribute 'no_such_attr_xyz'"
+    ):
+        _resolve_callable("os.path.no_such_attr_xyz")

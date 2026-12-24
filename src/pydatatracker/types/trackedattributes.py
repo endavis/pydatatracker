@@ -1,9 +1,9 @@
-# Project: bastproxy
+# Project: pydatatracker
 # Filename: pydatatracker/types/trackedattributes.py
 #
 # File Description: Holds a class that monitors attributes
 #
-# Docstrings last checked and updated: 12/19/2024
+# Docstrings last checked and updated: 12/24/2026
 #
 # By: Bast
 """Module for monitoring and managing attributes with tracking capabilities.

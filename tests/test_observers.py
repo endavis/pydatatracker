@@ -1,13 +1,16 @@
 import gc
 import sys
+import threading
 import types
 import weakref
 from collections import deque
+from collections.abc import Iterator
+from typing import Any
 
 import pytest
 
 from pydatatracker import TrackedDict
-from pydatatracker.observers import MetricsObserver, telemetry_observer
+from pydatatracker.observers import ChangeCollector, MetricsObserver, telemetry_observer
 from pydatatracker.types._trackbase import _BuiltinMethodRef, _ObserverRef
 from pydatatracker.utils.changelog import ChangeLogEntry
 
@@ -52,10 +55,16 @@ def test_metrics_observer_unknown_action_default() -> None:
     assert counter.counts == {(("action", "unknown"),): 1}
 
 
+@pytest.fixture(autouse=True)
+def _reset_default_counter(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("pydatatracker.observers._default_counter", None)
+
+
 def test_telemetry_observer_missing_prometheus(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "prometheus_client", None)
     with pytest.raises(
-        RuntimeError, match=r"^Install prometheus_client or pass an existing counter$"
+        RuntimeError,
+        match=r"^prometheus_client is not installed .*pip install .*existing counter$",
     ) as info:
         telemetry_observer()
     assert isinstance(info.value.__cause__, ImportError)
@@ -383,3 +392,98 @@ def test_entry_from_an_item_that_is_not_a_child_is_accepted() -> None:
     parent._tracking_notify_observers(entry)
 
     assert entry.extra["location"] == "k"
+
+
+def test_telemetry_observer_reuses_one_default_counter(monkeypatch: pytest.MonkeyPatch) -> None:
+    created: list[object] = []
+
+    class OnceCounter(DummyCounter):
+        def __init__(self, *args: object) -> None:
+            super().__init__()
+            if created:
+                raise ValueError("Duplicated timeseries in CollectorRegistry")
+            created.append(self)
+
+    module = types.ModuleType("prometheus_client")
+    module.Counter = OnceCounter  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "prometheus_client", module)
+
+    first = telemetry_observer()
+    second = telemetry_observer()
+    assert first.counter is second.counter is created[0]
+    first(ChangeLogEntry("u", action="add"))
+    second(ChangeLogEntry("u", action="add"))
+    assert created[0].counts == {(("action", "add"),): 2}
+
+
+def test_history_reads_retry_while_a_writer_appends() -> None:
+    """A copy of a capped history that raises mid-iteration is retried, not propagated."""
+
+    class Flaky(deque):
+        failures = 0
+
+        def __iter__(self) -> Iterator[Any]:
+            if Flaky.failures:
+                Flaky.failures -= 1
+                raise RuntimeError("deque mutated during iteration")
+            return super().__iter__()
+
+    tracked = TrackedDict(tracking_max_changes=5)
+    for i in range(4):
+        tracked[i] = i
+    flaky = Flaky(tracked._tracking_changes, maxlen=5)
+
+    tracked._tracking_changes = flaky
+    expected = [e.uuid for e in flaky]
+    Flaky.failures = 3
+    assert [e.uuid for e in tracked.tracking_changes()] == expected
+    Flaky.failures = 3
+    assert [e.uuid for e in tracked.tracking_changes(2)] == expected[-2:]
+    Flaky.failures = 3
+    assert [e.uuid for e in tracked.changes_since(None)] == expected
+    Flaky.failures = 3
+    assert len(tracked.tracking_get_formatted_updates()) > 1
+    assert tracked.last_change() is not None
+
+    collector = ChangeCollector(capacity=3)
+    for entry in list(flaky):
+        collector(entry)
+    collector._changes = Flaky(collector._changes, maxlen=3)
+    Flaky.failures = 3
+    assert len(collector.as_list()) == 3
+    Flaky.failures = 3
+    assert len(collector.filtered("add")) == 3
+    Flaky.failures = 3
+    assert len(list(collector)) == 3
+
+
+def test_history_reads_survive_a_concurrent_writer() -> None:
+    tracked = TrackedDict(tracking_max_changes=50)
+    stop = threading.Event()
+    errors: list[BaseException] = []
+
+    def write() -> None:
+        i = 0
+        while not stop.is_set():
+            tracked[i % 7] = i
+            i += 1
+
+    def read() -> None:
+        try:
+            for _ in range(300):
+                tracked.tracking_changes(5)
+                tracked.tracking_changes()
+                tracked.changes_since(None)
+                tracked.tracking_get_formatted_updates()
+                tracked.last_change()
+        except BaseException as exc:
+            errors.append(exc)
+
+    writer = threading.Thread(target=write)
+    writer.start()
+    try:
+        read()
+    finally:
+        stop.set()
+        writer.join()
+    assert errors == []
