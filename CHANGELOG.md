@@ -49,6 +49,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Registering an observer that is already registered at another priority now moves it to the new
   priority instead of adding a second entry that is called twice. Equal bound methods count as the
   same observer, and the duplicate check is a lookup (#216).
+- A container now counts how many times it holds each child instead of rescanning its items
+  after every removal (#217). A list reports a child's first index when a change is forwarded,
+  found on demand and cached, so `insert`, `pop`, `sort` and `reverse` no longer cost a pass over
+  the list per call. The counts are kept per container and copied by `copy`, `deepcopy` and
+  `pickle`. A call that raises now puts back the links and counts it made, including those a
+  `_tracking_convert_item` hook made through `tracking_parent=`. The private
+  `_tracking_present_child_locations` and `_tracking_reindex_child_locations` methods are gone.
+  A copy of a child written with `dict.__setitem__`, `list.__setitem__` or `list.append` on the
+  base class bypasses tracking and is not counted, so removing the tracked copy unlinks the child.
 - Removed the template skeleton's example scripts, the deployment and example pages, and the
   development-workflow half of the usage guide, which described a CLI and server this package does
   not have. `examples/` now holds three runnable scripts that use the package (#211).

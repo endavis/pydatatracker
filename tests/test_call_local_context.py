@@ -164,11 +164,15 @@ def test_call_does_not_lose_context_when_another_thread_enters_after_unlink() ->
     class Task(TrackedDict):
         widen = False
 
-        def _tracking_present_child_locations(self) -> dict[str, Any]:
+        def _tracking_release_child(
+            self,
+            item: Any,  # noqa: ANN401  # any removed value
+            relocate: bool = True,
+        ) -> None:
             if Task.widen and threading.current_thread().name == "T2":
                 t2_mid.set()
                 t1_done.wait(5)
-            return super()._tracking_present_child_locations()
+            super()._tracking_release_child(item, relocate)
 
     pending = TrackedList()
     done = TrackedList()

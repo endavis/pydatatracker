@@ -47,6 +47,7 @@ from typing import Any, ClassVar
 # 3rd Party
 # Project
 from ..types._trackbase import (
+    _SCALAR_TYPES,
     _TREE_MISSING,
     TrackBase,
     _run_lock_notifications,
@@ -170,6 +171,7 @@ class TrackedAttr(TrackBase):
         self._tracking_link_stored_value(value, attribute_name)
         object.__setattr__(self, attribute_name, value)
         self._tracking_attributes_to_monitor.append(attribute_name)
+        self._tracking_recount_child(value)
         self._tracking_original_values[attribute_name] = value
 
     def _tracking_is_tracking_attribute(self, attribute_name: str) -> bool:
@@ -210,19 +212,47 @@ class TrackedAttr(TrackBase):
             return False  # pragma: no mutate
         return attribute_name in self._tracking_locked_attributes
 
-    def _tracking_present_child_locations(self) -> dict[str, Any]:
-        """Map each trackable monitored value to the first attribute holding it.
+    def _tracking_holding_names(self, value: Any) -> list[str]:
+        """Return the monitored attribute names that currently hold ``value``.
 
-        Returns:
-            A dict of child ``_tracking_uuid`` to its first monitored attribute name.
+        Args:
+            value: The value to look for, by identity.
 
         """
-        locations: dict[str, Any] = {}
+        return [
+            name
+            for name in self._tracking_attributes_to_monitor
+            if self.__dict__.get(name, _NOT_SET) is value
+        ]
+
+    def _tracking_recount_child(self, value: Any) -> None:
+        """Set the occurrence count of ``value`` to the monitored attributes holding it.
+
+        An attribute can be set or deleted straight through the instance, so the
+        count is read from the attributes themselves.
+
+        Args:
+            value: The value stored or removed.
+
+        """
+        if value.__class__ in _SCALAR_TYPES or not self._tracking_is_trackable(value):
+            return
+        held = len(self._tracking_holding_names(value))
+        entry = self._tracking_child_tracked_items.get(value._tracking_uuid)
+        tally = self._tracking_unlinked_counts
+        if entry is None:
+            if held:
+                tally[id(value)] = held
+            else:
+                tally.pop(id(value), None)
+        else:
+            entry["count"] = held
+            tally.pop(id(value), None)
+
+    def _tracking_count_held(self) -> None:
+        """Count the monitored attributes holding each trackable value after a restore."""
         for name in self._tracking_attributes_to_monitor:
-            uuid = getattr(self.__dict__.get(name), "_tracking_uuid", None)
-            if uuid is not None and uuid not in locations:
-                locations[uuid] = name
-        return locations
+            self._tracking_recount_child(self.__dict__.get(name, _NOT_SET))
 
     def _tracking_locks_child(self, child: TrackBase) -> bool:
         """Return True if the whole object, or an attribute holding ``child``, is locked.
@@ -236,22 +266,25 @@ class TrackedAttr(TrackBase):
         locked: set[str] = self.__dict__.get("_tracking_locked_attributes") or set()
         return any(self.__dict__.get(name) is child for name in locked)
 
-    def _tracking_release_child(self, old_value: Any) -> None:
-        """Unlink a child that is no longer held, or relocate it if still held.
+    def _tracking_release_child(self, item: Any, relocate: bool = True) -> None:
+        """Unlink a child no attribute holds, or relocate it if one still does.
 
         Args:
-            old_value: The value that was replaced or deleted.
+            item: The value that was replaced or deleted.
+            relocate: Unused; kept to match the base signature.
 
         """
-        if not self._tracking_is_trackable(old_value):
+        if item.__class__ in _SCALAR_TYPES or not self._tracking_is_trackable(item):
             return
-        uuid = old_value._tracking_uuid
-        present = self._tracking_present_child_locations()
-        if uuid in present:
-            if uuid in self._tracking_child_tracked_items:
-                self._tracking_child_tracked_items[uuid]["location"] = present[uuid]
+        self._tracking_recount_child(item)
+        names = self._tracking_holding_names(item)
+        entry = self._tracking_child_tracked_items.get(item._tracking_uuid)
+        if entry is None:
             return
-        self._tracking_remove_child_tracked_item(old_value)
+        if names:
+            entry["location"] = names[0]
+        else:
+            self._tracking_remove_child_tracked_item(item)
 
     def _tracking_start_monitoring(self, attribute_name: str, value: Any) -> None:
         """Convert a monitored attribute's value, store it and log ``start monitoring``.
@@ -264,6 +297,7 @@ class TrackedAttr(TrackBase):
         converted = self._tracking_convert_value(value, attribute_name)
         self._tracking_link_stored_value(converted, attribute_name)
         super().__setattr__(attribute_name, converted)
+        self._tracking_recount_child(converted)
         self._tracking_original_values[attribute_name] = converted
         self._tracking_create_change_locked(
             action="start monitoring",
@@ -732,6 +766,8 @@ class TrackedAttr(TrackBase):
             value = self._tracking_convert_value(value, attribute_name)
             self._tracking_link_stored_value(value, attribute_name)
         super().__setattr__(attribute_name, value)
+        if is_tracking:
+            self._tracking_recount_child(value)
         if original_value is not value and original_value is not _NOT_SET:
             self._tracking_release_child(original_value)
 
@@ -761,15 +797,17 @@ class TrackedAttr(TrackBase):
             old_value = self.__dict__.get(attribute_name)
             object.__delattr__(self, attribute_name)
             self._tracking_deleted_attributes.add(attribute_name)
-            self._tracking_create_change_locked(
-                action="remove",
-                method="__delattr__",
-                location=f"{attribute_name}",
-                value=old_value,
-                attribute_locked=False,
-                data_pre_change=old_value,
-            )
-            self._tracking_release_child(old_value)
+            try:
+                self._tracking_create_change_locked(
+                    action="remove",
+                    method="__delattr__",
+                    location=f"{attribute_name}",
+                    value=old_value,
+                    attribute_locked=False,
+                    data_pre_change=old_value,
+                )
+            finally:
+                self._tracking_release_child(old_value)
 
     def _tracking_known_uuids_tree(
         self, level: int = 0, emptybar: dict[int, bool] | None = None, attribute_name: str = ""

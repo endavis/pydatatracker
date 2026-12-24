@@ -383,7 +383,7 @@ def test_dict_ior_locked_raises_without_mutation() -> None:
 def _duplicated() -> tuple[TrackedDict, TrackedDict]:
     parent = TrackedDict({"a": {"state": "x"}}, tracking_auto_convert=True)
     child = parent["a"]
-    dict.__setitem__(parent, "b", child)
+    parent["b"] = child
     return parent, child
 
 

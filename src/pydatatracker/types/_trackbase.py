@@ -314,7 +314,37 @@ TrackingContext = dict[str, Any]
 
 
 _calls = threading.local()
-"""Per-thread stack of ``(owner, context)`` for the tracked calls now running."""
+"""Per-thread stack of ``(owner, context, journal)`` for the tracked calls now running.
+
+The journal lists the child links and occurrence counts the call made, so a call that
+raises can put them back (see ``TrackBase._tracking_undo_journal``).
+"""
+
+# Second element of a journal record for a tally increment (a refused, unlinked store).
+_TALLY: Any = object()
+
+
+def _call_journal(owner: Any) -> "list[tuple[Any, Any, Any]] | None":
+    """Return the journal of the nearest running tracked call on ``owner``, else None.
+
+    A child built inside a hook links itself through ``tracking_parent=`` while the
+    hook runs, so the links made then belong to the call that is running the hook.
+    A nested tracked call on the same container has its own frame and journal.
+
+    Args:
+        owner: The container whose links are being recorded.
+
+    Returns:
+        The journal list, or None when no tracked call is running on ``owner``.
+
+    """
+    stack = getattr(_calls, "stack", None)
+    if stack:
+        for frame in reversed(stack):
+            if frame[0] is owner:
+                journal: list[tuple[Any, Any, Any]] = frame[2]
+                return journal
+    return None
 
 
 def _call_context(owner: Any) -> TrackingContext:
@@ -386,8 +416,8 @@ def track_changes(method: Callable[..., Any]) -> Callable[..., Any]:
 def _run_tracked(self: Any, method: Callable[..., Any], args: Any, kwargs: Any) -> Any:
     """Run ``method`` and record its change; the caller must hold the tree lock.
 
-    Captures the state before and after the method, logs the change, and
-    unlinks removed children. The entry is created with
+    Captures the state before and after the method and logs the change. A body that
+    raises has the child links and counts it made undone. The entry is created with
     ``_tracking_create_change_locked`` because the lock is already held.
     """
     # reset the tracking context
@@ -402,37 +432,21 @@ def _run_tracked(self: Any, method: Callable[..., Any], args: Any, kwargs: Any) 
 
     # This call's own context: the body fills it, nothing else can reach it.
     ctx: TrackingContext = {}
+    journal: list[tuple[Any, Any, Any]] = []
 
     stack = getattr(_calls, "stack", None)
     if stack is None:
         stack = _calls.stack = []
-    stack.append((self, ctx))
+    stack.append((self, ctx, journal))
     try:
         result = method(self, *args, **kwargs)
-    finally:
+    except BaseException:
         stack.pop()
+        self._tracking_undo_journal(journal)
+        raise
+    stack.pop()
 
     if "action" in ctx:
-        if "removed_items" in ctx:
-            # A removed child still held under another index or key stays
-            # linked and is relocated; only children no longer held are unlinked.
-            present: dict[str, Any] | None = None
-            handled: set[int] = set()
-            for olditem in ctx["removed_items"]:
-                if not self._tracking_is_trackable(olditem) or id(olditem) in handled:
-                    continue
-                # Equivalent mutants (#180): A repeat visit is idempotent, so a set that skips none
-                # only adds work.
-                handled.add(id(olditem))  # pragma: no mutate
-                if present is None:
-                    present = self._tracking_present_child_locations()
-                uuid = olditem._tracking_uuid
-                if uuid in present:
-                    if uuid in self._tracking_child_tracked_items:
-                        self._tracking_child_tracked_items[uuid]["location"] = present[uuid]
-                    continue
-                self._tracking_remove_child_tracked_item(olditem)
-
         if self._tracking_capture_snapshots and self._tracking_is_trackable(self) in [
             "TrackedDict",
             "TrackedList",
@@ -550,6 +564,7 @@ _TRACKING_RUNTIME_KEYS: frozenset[str] = frozenset(
         "_tracking_created",
         "_tracking_child_tracked_items",
         "_tracking_parents",
+        "_tracking_unlinked_counts",
     }
 )
 """Instance attributes that are runtime identity and history, never copied or pickled."""
@@ -713,7 +728,11 @@ class TrackBase:
         self._tracking_observer_index: dict[tuple[Any, ...], list[_ObserverRef]] = {}
         self._tracking_change_uuids: set[str] = set()
         self._tracking_created = datetime.datetime.now(datetime.UTC)
+        # Each entry: ``location``, ``item``, ``count`` (occurrences held) and ``rescan``.
         self._tracking_child_tracked_items: dict[str, Any] = {}
+        # Occurrences of a trackable value held but not linked (a store that would close a
+        # cycle, or a shallow copy's contents), by ``id``. Moves into the entry on linking.
+        self._tracking_unlinked_counts: dict[int, int] = {}
         # Live parents by uuid. A child can have several, so lock state and
         # lock merging look at all of them.
         self._tracking_parents: dict[str, weakref.ref[TrackBase]] = {}
@@ -780,9 +799,9 @@ class TrackBase:
 
         Any trackable result (``TrackedDict``, ``TrackedList``, ``TrackedAttr``) that
         is not already a child is linked, whether this container created it or it was
-        built elsewhere, and whatever ``tracking_auto_convert`` is set to. A result
-        that is already a child is left alone (the #39 duplicate handling), and so is
-        one that would close a cycle: it is stored but not linked.
+        built elsewhere, and whatever ``tracking_auto_convert`` is set to. Each store
+        adds one to the child's occurrence count; a child stored again stays one link.
+        A result that would close a cycle is stored but not linked, and is tallied.
 
         Args:
             value: The value being stored.
@@ -797,7 +816,11 @@ class TrackBase:
         return converted
 
     def _tracking_link_stored_value(self, value: Any, location: Any) -> None:
-        """Link ``value`` as a child unless it is untrackable, already a child or closes a cycle.
+        """Count one stored occurrence of ``value``, linking it unless it closes a cycle.
+
+        Untrackable values are ignored. A trackable value that is not yet a child is
+        linked, unless that would close a cycle: then it is only tallied as held. Each
+        occurrence is journalled so a call that raises can undo it.
 
         Args:
             value: The stored value.
@@ -806,11 +829,124 @@ class TrackBase:
         """
         if value.__class__ in _SCALAR_TYPES or not self._tracking_is_trackable(value):
             return
-        if value._tracking_uuid in self._tracking_child_tracked_items:
+        journal = _call_journal(self)
+        entry = self._tracking_child_tracked_items.get(value._tracking_uuid)
+        if entry is None:
+            if value is self or value._tracking_reaches(self):
+                tally = self._tracking_unlinked_counts
+                tally[id(value)] = tally.get(id(value), 0) + 1
+                if journal is not None:
+                    journal.append((value, _TALLY, None))
+                return
+            self._tracking_add_child_tracked_item(location, value)
+            entry = self._tracking_child_tracked_items[value._tracking_uuid]
+        if journal is not None:
+            journal.append((value, entry["count"], None))
+        entry["count"] += 1
+
+    def _tracking_release_child(self, item: Any, relocate: bool = True) -> None:
+        """Count one occurrence of ``item`` leaving this container; unlink it at none left.
+
+        Call it right after the write that removed the occurrence. An untrackable item
+        is ignored, and an item with no link is taken off the unlinked tally.
+
+        Args:
+            item: The value that was removed or replaced.
+            relocate: Let a child still held fix its recorded location.
+
+        """
+        if item.__class__ in _SCALAR_TYPES or not self._tracking_is_trackable(item):
             return
-        if value is self or value._tracking_reaches(self):
+        entry = self._tracking_child_tracked_items.get(item._tracking_uuid)
+        if entry is None:
+            tally = self._tracking_unlinked_counts
+            left = tally.get(id(item), 0) - 1
+            if left > 0:
+                tally[id(item)] = left
+            else:
+                tally.pop(id(item), None)
             return
-        self._tracking_add_child_tracked_item(location, value)
+        entry["count"] -= 1
+        if entry["count"] <= 0:
+            self._tracking_remove_child_tracked_item(item)
+        elif relocate:
+            self._tracking_relocate_child(entry)
+
+    def _tracking_relocate_child(self, entry: dict[str, Any]) -> None:
+        """Fix a still-held child's location after one occurrence left; the base does nothing.
+
+        Args:
+            entry: The child's entry in ``_tracking_child_tracked_items``.
+
+        """
+
+    def _tracking_child_location(self, entry: dict[str, Any]) -> Any:  # index, key or name
+        """Return where the child of ``entry`` sits now; the base returns the stored location.
+
+        Args:
+            entry: The child's entry in ``_tracking_child_tracked_items``.
+
+        """
+        return entry["location"]
+
+    def _tracking_held_values(self) -> Iterable[Any]:
+        """Return every value the container holds, one per occurrence; the base holds none."""
+        return ()
+
+    def _tracking_count_held(self) -> None:
+        """Count the held occurrences of every trackable value after a restore.
+
+        A value with a link adds to its count; one without goes on the unlinked tally.
+        """
+        children = self._tracking_child_tracked_items
+        tally = self._tracking_unlinked_counts
+        for value in self._tracking_held_values():
+            if value.__class__ in _SCALAR_TYPES or not self._tracking_is_trackable(value):
+                continue
+            entry = children.get(value._tracking_uuid)
+            if entry is None:
+                tally[id(value)] = tally.get(id(value), 0) + 1
+            else:
+                entry["count"] += 1
+                if entry["count"] > 1:
+                    entry["rescan"] = True
+
+    def _tracking_undo_journal(self, journal: "list[tuple[Any, Any, Any]]") -> None:
+        """Put back the links and counts a failed call made, newest first.
+
+        A count record gives back one occurrence. A link record unlinks the child once
+        no occurrence is left and restores the lock state it had before the link. A
+        child that was already linked before the call stays linked.
+
+        Args:
+            journal: The call's records, oldest first.
+
+        """
+        children = self._tracking_child_tracked_items
+        restore: list[tuple[Any, bool]] = []
+        for child, previous, was_locked in reversed(journal):
+            if previous is _TALLY:
+                tally = self._tracking_unlinked_counts
+                left = tally.get(id(child), 0) - 1
+                if left > 0:
+                    tally[id(child)] = left
+                else:
+                    tally.pop(id(child), None)
+                continue
+            entry = children.get(child._tracking_uuid)
+            if entry is None:
+                continue
+            if previous is not None:
+                entry["count"] -= 1
+            elif entry["count"] <= 0:
+                self._tracking_remove_child_tracked_item(child)
+                restore.append((child, was_locked))
+        for child, was_locked in restore:
+            if child._tracking_locked != was_locked:
+                if was_locked:
+                    child.lock()
+                else:
+                    child._tracking_unlock_unchecked()
 
     def _tracking_reaches(self, target: "TrackBase") -> bool:
         """Return True if ``target`` is this item or in its child subtree.
@@ -834,11 +970,11 @@ class TrackBase:
         return False
 
     def _tracking_store_items(self, pairs: Iterable[tuple[Any, Any]]) -> list[Any]:
-        """Store several ``(value, location)`` pairs, undoing child links on failure.
+        """Store several ``(value, location)`` pairs and return the converted values.
 
-        If the hook raises part way, every child linked since the call began is
-        unlinked, a pre-built child gets its lock state back, and the exception is
-        re-raised.
+        Nothing is undone here: when a hook raises part way, the tracked call that is
+        running replays its journal, which unlinks every child linked since the call
+        began and restores a pre-built child's lock state.
 
         Args:
             pairs: The ``(value, location)`` pairs to convert.
@@ -847,32 +983,7 @@ class TrackBase:
             The converted values, in order.
 
         """
-        before = set(self._tracking_child_tracked_items)
-        saved_lock_state: list[tuple[Any, bool]] = []
-        converted: list[Any] = []
-        try:
-            for value, location in pairs:
-                if (
-                    value.__class__ not in _SCALAR_TYPES
-                    and self._tracking_is_trackable(value)
-                    and value._tracking_uuid not in self._tracking_child_tracked_items
-                ):
-                    saved_lock_state.append((value, value._tracking_locked))
-                converted.append(self._tracking_store_item(value, location))
-        except BaseException:
-            for uuid in list(self._tracking_child_tracked_items):
-                if uuid not in before:
-                    self._tracking_remove_child_tracked_item(
-                        self._tracking_child_tracked_items[uuid]["item"]
-                    )
-            for child, was_locked in saved_lock_state:
-                if child._tracking_locked != was_locked:
-                    if was_locked:
-                        child.lock()
-                    else:
-                        child._tracking_unlock_unchecked()
-            raise
-        return converted
+        return [self._tracking_store_item(value, location) for value, location in pairs]
 
     def _tracking_debug(self, message: str) -> None:
         """Log a debug message if debugging is enabled.
@@ -930,10 +1041,20 @@ class TrackBase:
         """
         held = self._tracking_acquire_for_link(trackable_item)
         try:
-            self._tracking_child_tracked_items[trackable_item._tracking_uuid] = {
-                "location": location,
-                "item": trackable_item,
-            }
+            entry = self._tracking_child_tracked_items.get(trackable_item._tracking_uuid)
+            if entry is not None:
+                entry["location"] = location
+            else:
+                journal = _call_journal(self)
+                if journal is not None:
+                    journal.append((trackable_item, None, trackable_item._tracking_locked))
+                tally = self._tracking_unlinked_counts.pop(id(trackable_item), 0)
+                self._tracking_child_tracked_items[trackable_item._tracking_uuid] = {
+                    "location": location,
+                    "item": trackable_item,
+                    "count": tally,
+                    "rescan": tally > 0,
+                }
             trackable_item._tracking_parents[self._tracking_uuid] = (
                 trackable_item._tracking_parent_ref(self)
             )
@@ -1297,6 +1418,7 @@ class TrackBase:
         self._tracking_restore_payload(state["payload"])
         for location, child in state["children"]:
             self._tracking_link_child(location, child)
+        self._tracking_count_held()
         if self._tracking_record_init:
             self.tracking_create_change(action="init", init_data=self._tracking_init_data())
 
@@ -1322,19 +1444,6 @@ class TrackBase:
         memo[id(self)] = clone
         clone.__setstate__(copy.deepcopy(self.__getstate__(), memo))
         return clone
-
-    def _tracking_present_child_locations(self) -> dict[str, Any]:
-        """Map each trackable value still held to the location of its first occurrence.
-
-        ``track_changes`` uses this to keep a removed child linked when the same
-        object is still held under another index or key. The base implementation
-        returns an empty map; containers override it.
-
-        Returns:
-            A dict of child ``_tracking_uuid`` to its current location.
-
-        """
-        return {}
 
     def _tracking_convert_all_values(self) -> None:
         """Convert all values of the instance to trackable types.
@@ -1531,7 +1640,7 @@ class TrackBase:
                 # unlinked it earlier in the same notification round: record nothing.
                 return
             child = self._tracking_child_tracked_items[change_log_entry.tracked_item_uuid]
-            location = child["location"]
+            location = self._tracking_child_location(child)
             new_change = change_log_entry.copy(change_log_entry.extra["type"], self._tracking_uuid)
             new_change.add_to_tree(self._tracking_format_tree_location(location))
             if "location" in new_change.extra:

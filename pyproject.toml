@@ -312,6 +312,7 @@ source_paths = ["src/"]
 # does not create its parent directory (a top-level file works) (#1275).
 pytest_add_cli_args_test_selection = [
     "tests/test_call_local_context.py",
+    "tests/test_child_counts.py",
     "tests/test_list_indexes.py",
     "tests/test_changelog_copy.py",
     "tests/test_changelog_copy_tree.py",
