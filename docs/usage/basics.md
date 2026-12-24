@@ -49,6 +49,11 @@ monitored attribute, including one added to monitoring after the lock, and store
 logs nothing. Unmonitored attributes can still be assigned. Locks are not counted: one
 `unlock()` (or `unlock(name)`) undoes any number of `lock()` calls.
 
+If an observer raises during `lock()` or `unlock()`, the exception still reaches the caller,
+but only after every node in the tree is locked or unlocked and every `lock` or `unlock`
+entry is recorded. One failure is raised as is; several are raised together as an
+`ExceptionGroup`. A child shared by two parents is locked, and logged, once.
+
 ### Storing an already-tracked container
 
 A `TrackedDict`, `TrackedList` or `TrackedAttr` built elsewhere and stored into a tracked

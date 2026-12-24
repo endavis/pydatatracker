@@ -51,7 +51,7 @@ import types
 import weakref
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from functools import wraps
+from functools import partial, wraps
 from typing import Any, ClassVar, Literal
 
 # 3rd Party
@@ -95,6 +95,35 @@ def _acquire_node_lock(node: Any) -> Any:
         if node._tracking_tree_lock is lock:
             return lock
         lock.release()
+
+
+def _run_lock_notifications(pending: list[Callable[[], None]], operation: str) -> None:
+    """Run every pending lock/unlock entry notification, then raise observer failures.
+
+    A failing observer does not stop the rest, so every node gets its entry. One
+    failure is re-raised as is, several as an ``ExceptionGroup``.
+
+    Args:
+        pending: Callables that record one change entry each.
+        operation: The public method name, for the group message.
+
+    Raises:
+        Exception: The single exception an observer raised.
+        ExceptionGroup: Every exception raised, when more than one observer failed.
+
+    """
+    failures: list[Exception] = []
+    for notify in pending:
+        try:
+            notify()
+        except ExceptionGroup as group:
+            failures.extend(e for e in group.exceptions if isinstance(e, Exception))
+        except Exception as exc:
+            failures.append(exc)
+    if len(failures) == 1:
+        raise failures[0]
+    if failures:
+        raise ExceptionGroup(f"{len(failures)} observers raised during {operation}", failures)
 
 
 class _TreeLockHold:
@@ -1492,17 +1521,37 @@ class TrackBase:
 
         """
         with _TreeLockHold(self):
-            self._tracking_locked = True
-            for key in self._tracking_child_tracked_items:
-                self._tracking_child_tracked_items[key]["item"].lock()
-            self._tracking_create_change_locked(action="lock")
+            _run_lock_notifications(self._tracking_lock_flags(set()), "lock()")
+
+    def _tracking_lock_flags(self, seen: set[int]) -> list[Callable[[], None]]:
+        """Set the lock flag on this node and its subtree; run no user code.
+
+        Args:
+            seen: ids of nodes already visited, so a node reachable twice is handled once.
+
+        Returns:
+            The pending change-entry notifications, children first and this node last.
+
+        """
+        if id(self) in seen:
+            return []
+        seen.add(id(self))
+        self._tracking_locked = True
+        pending: list[Callable[[], None]] = []
+        for key in list(self._tracking_child_tracked_items):
+            pending.extend(
+                self._tracking_child_tracked_items[key]["item"]._tracking_lock_flags(seen)
+            )
+        pending.append(partial(self._tracking_create_change_locked, action="lock"))
+        return pending
 
     def unlock(self) -> None:
         """Unlock the instance and all child tracked items.
 
         This method sets the instance to an unlocked state, allowing modifications
         to its data. It also unlocks all child tracked items, ensuring that their
-        values can be changed.
+        values can be changed. Every flag is cleared and every entry recorded
+        before an observer failure is raised.
 
         Args:
             None
@@ -1512,12 +1561,29 @@ class TrackBase:
 
         """
         with _TreeLockHold(self):
-            self._tracking_locked = False
-            for key in self._tracking_child_tracked_items:
-                child = self._tracking_child_tracked_items[key]["item"]
-                if not child._tracking_any_parent_locks():
-                    child.unlock()
-            self._tracking_create_change_locked(action="unlock")
+            _run_lock_notifications(self._tracking_unlock_flags(set()), "unlock()")
+
+    def _tracking_unlock_flags(self, seen: set[int]) -> list[Callable[[], None]]:
+        """Clear the lock flag on this node and its unprotected subtree; run no user code.
+
+        Args:
+            seen: ids of nodes already visited.
+
+        Returns:
+            The pending change-entry notifications, children first and this node last.
+
+        """
+        if id(self) in seen:
+            return []
+        seen.add(id(self))
+        self._tracking_locked = False
+        pending: list[Callable[[], None]] = []
+        for key in list(self._tracking_child_tracked_items):
+            child = self._tracking_child_tracked_items[key]["item"]
+            if not child._tracking_any_parent_locks():
+                pending.extend(child._tracking_unlock_flags(seen))
+        pending.append(partial(self._tracking_create_change_locked, action="unlock"))
+        return pending
 
     def tracking_get_formatted_updates(self) -> list[str]:
         """Retrieve a formatted list of the most recent changes.
