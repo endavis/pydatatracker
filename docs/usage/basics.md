@@ -49,6 +49,14 @@ monitored attribute, including one added to monitoring after the lock, and store
 logs nothing. Unmonitored attributes can still be assigned. Locks are not counted: one
 `unlock()` (or `unlock(name)`) undoes any number of `lock()` calls.
 
+`lock(name)` and `unlock(name)` on a `TrackedAttr` raise `ValueError`, changing and logging
+nothing, for a name that is not monitored (declared in `_tracking_fields` or added with
+`tracking_add_attribute_to_monitor`), including a name that does not exist. A monitored name
+that is currently unset (a declared field not yet assigned, a name registered before it is set,
+or a deleted one) can be locked: its assignment then raises `RuntimeError` until `unlock(name)`.
+`lock()` without a name locks the monitored attributes that hold a value, and the object lock
+refuses assignment to the others.
+
 `lock()` protects the whole tree: `unlock()` on a child raises `RuntimeError`, and changes and
 logs nothing, while any parent locks it. Unlock the parent instead; it unlocks every child that
 no other parent still locks. `unlock("name")` on a `TrackedAttr` is not refused: it clears that
@@ -238,7 +246,10 @@ defaults. An unknown option raises `TypeError`, and options cannot be passed pos
 | `tracking_max_changes` | `int \| None` | unbounded | `None` inherits from the parent |
 
 `tracking_created` is a read-only, timezone-aware UTC datetime. `TrackedAttr` exposes the first
-value of each monitored attribute through `tracking_get_original_value(name)`.
+value of each monitored attribute through `tracking_get_original_value(name)`: the value held
+when monitoring started, which survives reassignment and `del`. It raises `KeyError` for a name
+that was never monitored, and `KeyError` with a different message for a monitored name that has
+never held a value.
 
 `TrackedDict(a=1)` keeps keyword data. A keyword starting with `tracking_` that is not an option
 raises `TypeError`; store such a key with `TrackedDict({"tracking_x": 1})`.

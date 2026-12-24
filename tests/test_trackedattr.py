@@ -554,13 +554,15 @@ def test_monitor_before_set_global_lock_blocks_first_assignment() -> None:
     assert not hasattr(obj, "a")
 
 
-def test_monitor_before_set_attribute_lock_is_noop_for_unset() -> None:
+def test_monitor_before_set_attribute_lock_refuses_first_assignment() -> None:
     obj = MonitorFirst()
     obj.lock("a")
 
-    obj.a = 1
+    with pytest.raises(RuntimeError):
+        obj.a = 1
 
-    assert _actions(obj) == ["init", "start monitoring"]
+    assert not hasattr(obj, "a")
+    assert _actions(obj) == ["init", "lock"]
 
 
 def test_monitor_before_set_delete_raises_attribute_error() -> None:
