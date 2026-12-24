@@ -128,7 +128,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ChangeCollector` type-checks. Runtime behavior is unchanged except that `__orig_class__`
   (set by a call on `TrackedList[int]`) is no longer copied or pickled. A type checker now rejects a
   wrong-typed write, such as `TrackedList[int]().append("x")`, and asks for a type on an empty
-  container (`ints: TrackedList[int] = TrackedList()`). `tests/typed_usage.py` is checked by
+  container (`ints: TrackedList[int] = TrackedList()`). `tests/package/typed_usage.py` is checked by
   `doit code_type_check`, and `disallow_any_generics` is on for the package source (#226).
 - `ChangeLogEntry.replace(**changes)` returns a standalone entry with some attributes replaced;
   `FrozenList` and `ReadOnlyDict` in `pydatatracker.utils.changelog` are the read-only list and
@@ -146,7 +146,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   assignment after `del`, an `add` and a `remove` have none (#223). A new action, `reorder`,
   is recorded by `sort` and `reverse`. Rendering `old_value` costs one more `repr` per
   overwrite, which shows only when the replaced value is large.
-- `tests/test_entry_replay.py` replays the entries of a `TrackedDict`, `TrackedList` and
+- `tests/package/test_entry_replay.py` replays the entries of a `TrackedDict`, `TrackedList` and
   `TrackedAttr` into their contents, as the reference for a consumer (#223).
 
 ### Deprecated
@@ -180,6 +180,10 @@ declared field named `lock`, `unlock`, `last_change` or `changes_since`.
   `from pydatatracker.types._trackbase import TrackBase` still works. The one thing to notice is
   that `type(x).__mro__` of a tracked container lists the private mixin classes between
   `TrackBase` and the builtin base.
+- The tests of the package moved from `tests/` to `tests/package/`. The mutation-testing
+  selection is that directory instead of a list of files, and the sdist ships `tests/package/`,
+  `tests/benchmarks/` and `tests/conftest.py` instead of all of `tests/` (#230). The tests of the
+  tooling, workflows, hooks and docs stay in `tests/`.
 - A write is no slower and a nested write is much faster (#224). Minimum of three alternating
   runs of 40 repeats of 3,000 writes, one machine, before and after: `setitem` on a flat container
   7.9 to 7.7 µs and `append` 10.0 to 9.2 µs; `setitem` one, five and ten levels below the root
@@ -227,7 +231,7 @@ declared field named `lock`, `unlock`, `last_change` or `changes_since`.
 
 ### Fixed
 
-- The documented examples now run in the tests (`tests/test_doc_examples.py`) and are correct: the
+- The documented examples now run in the tests (`tests/package/test_doc_examples.py`) and are correct: the
   first usage example, the sort entry's `value`, the JSON observer, the telemetry observer (which needs
   `prometheus_client`, installed separately) and the benchmark commands. `tracking_changes_since`
   is documented as inclusive, and a failed `update`, `|=`, `extend` or `+=` is documented to change

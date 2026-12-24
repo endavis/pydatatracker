@@ -225,7 +225,7 @@ doit code_coverage
 open tmp/htmlcov/index.html
 
 # Advanced: Run specific test directly
-uv run pytest tests/test_version.py::test_version_matches_installed_metadata -v
+uv run pytest tests/package/test_version.py::test_version_matches_installed_metadata -v
 ```
 
 ## Code Quality

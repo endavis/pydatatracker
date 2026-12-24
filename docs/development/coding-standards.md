@@ -303,7 +303,7 @@ def calculate_score(
 
 ### Documentation Examples
 
-`tests/test_doc_examples.py` runs every fenced `python` block in `README.md`, `docs/index.md`,
+`tests/package/test_doc_examples.py` runs every fenced `python` block in `README.md`, `docs/index.md`,
 `docs/getting-started/` and `docs/usage/`, so an example that is wrong fails `doit code_test`.
 
 - The blocks of one page share one namespace and run in page order: a later block may use a

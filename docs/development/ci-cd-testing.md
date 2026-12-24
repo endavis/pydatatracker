@@ -378,10 +378,10 @@ uploads its JSON.
 doit code_test
 
 # Run specific test file
-uv run pytest tests/test_config.py
+uv run pytest tests/package/test_config.py
 
 # Run specific test
-uv run pytest tests/test_config.py::test_load_config
+uv run pytest tests/package/test_config.py::test_load_config
 
 # Run with verbose output
 uv run pytest -v
@@ -841,7 +841,7 @@ uv run mutmut results --all true
 
 mutmut does not run all of `tests/`. It copies `src/`, `tests/`, `pyproject.toml` and `uv.lock` into `mutants/` (git-ignored) and runs the tests there. A test that imports `tools` or reads any other file in the repository fails in that copy. mutmut passes `-x` to pytest, so the first such failure stops the run before any mutant is checked (#873).
 
-`pytest_add_cli_args_test_selection` in `[tool.mutmut]` therefore lists only the tests that exercise `src/`. When you add a test file that imports the package, add it to that list. `tests/test_mutmut_config.py` fails until you do. It also fails if a listed file imports a module that mutmut does not copy, or no longer exists, and (a static scan, so a heuristic) if a listed file reads a repository file mutmut does not copy. A selected test that needs a data file gets it through `also_copy` in `[tool.mutmut]`, listing the narrowest directory that holds the file (#1272). mutmut 3.8 cannot copy a file entry whose parent directory it does not create, so a file under a subdirectory crashes the run before any test; a top-level file works, and `tests/test_mutmut_config.py` rejects the subdirectory case (#1275). The benchmarks in `tests/benchmarks/` are left out on purpose: they time the package and assert nothing, so they cannot kill a mutant.
+`pytest_add_cli_args_test_selection` in `[tool.mutmut]` therefore names one directory, `tests/package/`, which holds only the tests that exercise `src/`. The tests of `tools/`, the workflows, the hooks and the docs stay in `tests/`. When you add a test that imports the package, put it in `tests/package/`; `tests/test_mutmut_config.py` fails for one that imports the package from anywhere else. It also fails if a test in that directory imports a module that mutmut does not copy and (a static scan, so a heuristic) if one reads a repository file mutmut does not copy. A selected test that needs a data file gets it through `also_copy` in `[tool.mutmut]`, listing the narrowest directory that holds the file (#1272). mutmut 3.8 cannot copy a file entry whose parent directory it does not create, so a file under a subdirectory crashes the run before any test; a top-level file works, and `tests/test_mutmut_config.py` rejects the subdirectory case (#1275). The benchmarks in `tests/benchmarks/` are left out on purpose: they time the package and assert nothing, so they cannot kill a mutant.
 
 ### Interpreting Results
 

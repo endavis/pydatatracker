@@ -60,4 +60,4 @@ Accepted and in place (Issues #222, #223 and #224). [What a change entry contain
 
 - [What a change entry contains](../usage/change-entries.md)
 - Issues: #222, #223, #224, tracking issue #191
-- [`tests/test_entry_replay.py`](https://github.com/endavis/pydatatracker/blob/main/tests/test_entry_replay.py), a reference reader that replays entries
+- [`tests/package/test_entry_replay.py`](https://github.com/endavis/pydatatracker/blob/main/tests/package/test_entry_replay.py), a reference reader that replays entries
