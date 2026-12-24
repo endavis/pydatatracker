@@ -63,7 +63,7 @@ Every data field is the `repr` of the value, strings included, so `ast.literal_e
 
 ### Replaying entries
 
-The entries of a container rebuild its contents without reading the container: start from the `init` entry's `init_data` (or from the original values of declared attributes, which have no entry for their first assignment), then apply each entry by `action`, `path` and `value`, parsing text with `ast.literal_eval`. A slice entry has `path` `()` and its slice in `extra["location"]` as `slice(start, stop, step)`. [`tests/test_entry_replay.py`](https://github.com/endavis/pydatatracker/blob/main/tests/test_entry_replay.py) holds a reference reader for `TrackedDict`, `TrackedList` and `TrackedAttr`. A write of an equal value of the same type records nothing, so a replay can differ from the container in the types of items nested below the first level (`[1]` written over `[True]`).
+The entries of a container rebuild its contents without reading the container: start from the `init` entry's `init_data` (or from the original values of declared attributes, which have no entry for their first assignment), then apply each entry by `action`, `path` and `value`, parsing text with `ast.literal_eval`. A slice entry has `path` `()` and its slice in `extra["location"]` as `slice(start, stop, step)`. [`tests/package/test_entry_replay.py`](https://github.com/endavis/pydatatracker/blob/main/tests/package/test_entry_replay.py) holds a reference reader for `TrackedDict`, `TrackedList` and `TrackedAttr`. A write of an equal value of the same type records nothing, so a replay can differ from the container in the types of items nested below the first level (`[1]` written over `[True]`).
 
 ### Bounded values
 

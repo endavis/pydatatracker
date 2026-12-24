@@ -73,15 +73,18 @@ packages = ["src/pydatatracker"]
 [tool.hatch.build.targets.sdist]
 include = [
     "/src/pydatatracker",
-    "/tests",
+    "/tests/package",
+    "/tests/benchmarks",
+    "/tests/conftest.py",
     "/docs",
     "/LICENSE",
     "/README.md",
     "/CHANGELOG.md",
     "/pyproject.toml",
 ]
-# Template-owned tests exercise tooling the sdist does not ship.
-exclude = ["/tests/template"]
+# Only the tests that can run from the sdist ship: the package's own (tests/package), the
+# benchmarks and the shared conftest.py. The tests of tools/, the workflows, the hooks and
+# the agent config stay out, because the sdist holds none of what they read.
 
 [tool.hatch.version]
 source = "vcs"
@@ -126,6 +129,12 @@ ignore = []
 "tests/benchmarks/*.py" = [
     "ANN401",  # benchmark fixture has no py.typed
 ]
+"scripts/benchmark.py" = [
+    "ANN401",  # the measured subjects are tracked and plain containers behind one Any
+    "B018",    # a bare read is the operation being timed
+    "B023",    # each timed case runs inside the loop that defines it
+    "RUF001",  # the tables print the micro sign in "µs"
+]
 "src/pydatatracker/**/*.py" = [
     "ANN401",  # tracked containers hold arbitrary user values; Any is the honest type
 ]
@@ -159,7 +168,7 @@ disallow_any_generics = true
 # These tests were written when ``TrackedList`` and ``TrackedDict`` took no type arguments,
 # so every container was ``Any``. They build empty and mixed-type containers the generic
 # classes cannot infer. Their runtime behavior is unchanged; the codes below stay off for
-# them until each is annotated. New tests, and ``tests/typed_usage.py``, are fully checked.
+# them until each is annotated. New tests, and ``tests/package/typed_usage.py``, are fully checked.
 module = [
     "benchmarks/test_bench_children",
     "benchmarks/test_bench_core",
@@ -369,65 +378,18 @@ ignore_decorators = [
 
 [tool.mutmut]
 source_paths = ["src/"]
-# tests/test_doc_examples.py reads README.md and the pages under docs/.
+# tests/package/test_doc_examples.py reads README.md and the pages under docs/.
 also_copy = ["README.md", "docs"]
-# The tests that exercise src/, not all of tests/. mutmut runs them inside
-# mutants/, a copy holding src/, tests/ and the project files but not tools/ or
-# the rest of the repository. One test there that imports tools or reads a repo
-# file stops the stats run, and no mutant gets checked (#873).
-# tests/test_mutmut_config.py fails when a test that imports the package is
-# missing from this list, or when a listed one imports or reads (a static scan)
-# something mutmut does not copy; a data file it needs goes in also_copy as the narrowest
-# directory that holds it. A file entry under a subdirectory crashes mutmut 3.8, which
-# does not create its parent directory (a top-level file works) (#1275).
-pytest_add_cli_args_test_selection = [
-    "tests/test_call_local_context.py",
-    "tests/test_child_counts.py",
-    "tests/test_list_indexes.py",
-    "tests/test_changelog_copy.py",
-    "tests/test_entry_format.py",
-    "tests/test_entry_replay.py",
-    "tests/test_entry_views.py",
-    "tests/test_changelog_copy_tree.py",
-    "tests/test_changelog_format.py",
-    "tests/test_code_smells.py",
-    "tests/test_config.py",
-    "tests/test_doc_examples.py",
-    "tests/test_constructor_options.py",
-    "tests/test_public_names.py",
-    "tests/test_convert_item_hook.py",
-    "tests/test_deep_input.py",
-    "tests/test_cycle_relink.py",
-    "tests/test_copy_semantics.py",
-    "tests/test_dead_parents.py",
-    "tests/test_exporters.py",
-    "tests/test_init_repr_subclass.py",
-    "tests/test_list_uuid_tree_equal_items.py",
-    "tests/test_attribute_lock_and_originals.py",
-    "tests/test_hook_values.py",
-    "tests/test_lock_acquisitions.py",
-    "tests/test_lock_groups.py",
-    "tests/test_lock_observer_failure.py",
-    "tests/test_lock_order.py",
-    "tests/test_mutation_pipeline.py",
-    "tests/test_noop_changes.py",
-    "tests/test_observer_errors.py",
-    "tests/test_observer_helpers.py",
-    "tests/test_observers.py",
-    "tests/test_oracle_properties.py",
-    "tests/test_pretracked_links.py",
-    "tests/test_raising_repr.py",
-    "tests/test_thread_safety.py",
-    "tests/test_trackedattr.py",
-    "tests/test_trackeddict.py",
-    "tests/test_trackedlist.py",
-    "tests/test_trackbase_dedupe.py",
-    "tests/test_tracking.py",
-    "tests/test_tracking_is_trackable.py",
-    "tests/test_typing_runtime.py",
-    "tests/test_unlock_under_locked_parent.py",
-    "tests/test_version.py",
-]
+# The tests that exercise src/ live in tests/package/, and that directory is the selection.
+# mutmut runs them inside mutants/, a copy holding src/, tests/ and the project files but
+# not tools/ or the rest of the repository. One test there that imports tools or reads a
+# repo file stops the stats run, and no mutant gets checked (#873).
+# tests/test_mutmut_config.py fails when a test outside tests/package imports the package,
+# or when one inside it imports or reads (a static scan) something mutmut does not copy; a
+# data file it needs goes in also_copy as the narrowest directory that holds it. A file
+# entry under a subdirectory crashes mutmut 3.8, which does not create its parent
+# directory (a top-level file works) (#1275).
+pytest_add_cli_args_test_selection = ["tests/package"]
 # mutmut passes -x to pytest itself. --assert=plain skips assertion rewriting,
 # which mutmut has no use for: it reads only whether the tests pass (#839).
 pytest_add_cli_args = ["--assert=plain"]

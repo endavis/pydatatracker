@@ -12,8 +12,9 @@ inside ``mutants/``, a copy that holds the source paths and ``tests/`` but not
 ``tools/`` or anything else at the repository root. A selected test that
 imports ``tools`` cannot be collected there. Since mutmut passes ``-x`` to
 pytest, selecting all of ``tests/`` stopped every weekly run before a single
-mutant was checked. The selection is now an explicit list, and these tests keep
-it complete and runnable.
+mutant was checked. The package's own tests now live in ``tests/package/`` and the
+selection is that one directory, so a new test of the package is selected by being
+put there. These tests keep the directory the only selection and keep it runnable.
 
 A selected test that reads a repository file mutmut does not copy fails the same
 way (#1272), so a static scan of the paths the tests build catches that too. The
@@ -324,6 +325,14 @@ def test_uses_the_replacement_keys() -> None:
     assert not missing
 
 
+def test_the_selection_is_the_package_test_directory() -> None:
+    """A listed file is a test someone must remember to add; the directory selects itself."""
+    selection = _mutmut_config()["pytest_add_cli_args_test_selection"]
+
+    assert selection == ["tests/package"]
+    assert (TESTS / "package").is_dir()
+
+
 def test_every_selected_path_exists() -> None:
     """pytest stops on a path it cannot find, and mutmut then checks no mutant."""
     missing = [
@@ -430,7 +439,7 @@ def test_every_test_of_the_package_is_selected() -> None:
 
     assert not unselected, (
         f"these tests import {sorted(packages)} but mutmut never runs them: {unselected}. "
-        "Add them to pytest_add_cli_args_test_selection in pyproject.toml."
+        "Move them to tests/package, the directory pytest_add_cli_args_test_selection names."
     )
 
 

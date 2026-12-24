@@ -57,12 +57,12 @@ def test_package_gate_runs_after_the_combined_gate_in_ci() -> None:
 
 
 def test_sdist_ships_the_package_and_not_the_tooling() -> None:
-    """The sdist has an include list: package, tests, docs, licence, README, changelog."""
+    """The sdist has an include list: package, its tests, docs, licence, README, changelog."""
     sdist = _pyproject()["tool"]["hatch"]["build"]["targets"]["sdist"]
     include = set(sdist["include"])
     assert {
         "/src/pydatatracker",
-        "/tests",
+        "/tests/package",
         "/docs",
         "/LICENSE",
         "/README.md",
@@ -71,3 +71,6 @@ def test_sdist_ships_the_package_and_not_the_tooling() -> None:
     for entry in include:
         top = entry.strip("/").split("/")[0]
         assert top not in {"tools", ".github", ".claude", ".codex", ".agents", "scripts"}, entry
+    # The tests of tools/, workflows and docs read files the sdist does not hold, so the whole
+    # of tests/ must not be listed.
+    assert "/tests" not in include

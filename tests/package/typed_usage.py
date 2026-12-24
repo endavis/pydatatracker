@@ -4,7 +4,7 @@ This file is the caller's side of the ``py.typed`` contract: what a type checker
 for ordinary use. ``assert_type`` pins an inferred type and a ``# type: ignore[code]``
 pins an error (``warn_unused_ignores`` fails the check when the error disappears).
 It is only type-checked, never run: the lines that pin an error would also be wrong at
-run time. ``tests/test_typing_runtime.py`` covers the run-time side of the same classes.
+run time. ``tests/package/test_typing_runtime.py`` covers the run-time side of the same classes.
 """
 
 from collections.abc import Iterator
