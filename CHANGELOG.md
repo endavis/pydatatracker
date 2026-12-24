@@ -32,6 +32,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A change now reaches a container's observers first, in priority order, and then its parents in
+  link order. Before, a parent sat among the observers at priority 50, so an observer of the child
+  with a priority above 50 ran after the parent saw the change; it now runs before it (#216).
+- Registering an observer that is already registered at another priority now moves it to the new
+  priority instead of adding a second entry that is called twice. Equal bound methods count as the
+  same observer, and the duplicate check is a lookup (#216).
 - Removed the template skeleton's example scripts, the deployment and example pages, and the
   development-workflow half of the usage guide, which described a CLI and server this package does
   not have. `examples/` now holds three runnable scripts that use the package (#211).
@@ -45,6 +51,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   outside the package instead of a line inside `changelog.py`, and the recorded stack skips the
   package's own frames, so its 25-frame limit counts caller frames only (#219).
   `add_to_ignore_in_stack` is now documented in the debugging guide.
+- A long-lived child stored into many short-lived parents no longer collects one dead observer
+  entry per parent, so a store stays constant-cost; a collected parent leaves nothing on its
+  children (#216).
 - A former parent no longer records an entry for a container it has stopped holding, for example
   when an observer unlinks the child during the notification round (#212). Each tracked call also
   keeps its own change context, so a nested call, or a call from another thread that enters after

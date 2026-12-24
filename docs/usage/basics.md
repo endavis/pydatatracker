@@ -316,9 +316,17 @@ print(collector.as_list()[-1].extra["location"])  # mode
 
 Observers are held strongly by default. Pass `weak=True` to `tracking_add_observer` to hold
 them weakly (they are dropped silently once garbage collected). The parent-to-child link between
-tracked objects is always weak.
+tracked objects is always weak, and a parent that is garbage collected leaves nothing behind on
+its children.
 
-Every observer runs, in priority order, even when an earlier one raises. After they have all
+Registering an observer that is already registered, at any priority, does not add it twice. At a
+different priority the existing registration moves to the new priority; at the same priority
+nothing changes. Equal bound methods (`obj.method` written twice) are the same observer.
+
+A change reaches a container's observers in priority order, then its parents in the order they
+were linked. A parent is not an observer, so no priority places it between observers: observers
+of the child always run before its parents see the change, whatever their priority. Every
+observer and every parent runs, in that order, even when an earlier one raises. After they have all
 run, a single failure is re-raised as the original exception and several are raised together as
 an `ExceptionGroup` (catch with `except*`). Each carries a note naming the change entry. The
 mutation and its change entry are already committed when this happens, so do not retry it.

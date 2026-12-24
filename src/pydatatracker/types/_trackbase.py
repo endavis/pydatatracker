@@ -396,10 +396,32 @@ class _BuiltinMethodRef:
         return method
 
 
+def _observer_key(observer: Callable[..., Any]) -> tuple[Any, ...]:
+    """Return a hashable bucket key such that equal observers share a key.
+
+    Bound methods compare equal when they have the same ``__self__`` (by identity) and
+    an equal ``__func__``, yet each attribute access builds a new object, so they are
+    keyed by the owner's ``id``. Other hashable callables are keyed by their hash;
+    unhashable ones share one bucket and are compared with ``==``. Different observers
+    may share a key, so a lookup still compares the bucket's entries with ``matches``.
+    """
+    owner = getattr(observer, "__self__", None)
+    if owner is not None:
+        return ("owner", id(owner))
+    try:
+        return ("hash", hash(observer))
+    except TypeError:
+        return ("unhashable",)
+
+
 class _ObserverRef:
     """Holds an observer weakly (or strongly) and resolves it on demand."""
 
-    def __init__(self, observer: Callable[..., Any], weak: bool = False) -> None:
+    def __init__(
+        self, observer: Callable[..., Any], weak: bool = False, priority: int = 50
+    ) -> None:
+        self.key: tuple[Any, ...] = _observer_key(observer)
+        self.priority: int = priority
         self._strong: Callable[..., Any] | None = None
         # Equivalent mutants (#180): _weak is read only when _strong is None, and every path sets
         # one of them.
@@ -441,6 +463,7 @@ _TRACKING_RUNTIME_KEYS: frozenset[str] = frozenset(
         "_tracking_tree_lock",
         "_tracking_uuid",
         "_tracking_observers",
+        "_tracking_observer_index",
         "_tracking_change_uuids",
         "_tracking_changes",
         "_tracking_created",
@@ -605,6 +628,8 @@ class TrackBase:
         self._tracking_tree_lock: threading.RLock = threading.RLock()
         self._tracking_uuid = _new_id()
         self._tracking_observers: dict[int, list[_ObserverRef]] = {}
+        # The same entries keyed by ``_observer_key``, so a duplicate is a lookup.
+        self._tracking_observer_index: dict[tuple[Any, ...], list[_ObserverRef]] = {}
         self._tracking_change_uuids: set[str] = set()
         self._tracking_created = datetime.datetime.now(datetime.UTC)
         self._tracking_child_tracked_items: dict[str, Any] = {}
@@ -795,8 +820,8 @@ class TrackBase:
         merged with this instance's (see ``_tracking_acquire_for_link``). It also
         ensures that the child item inherits the lock state of its parents: it is
         locked when any parent locks it, and only locked or unlocked when its state
-        differs, so a matching child records nothing. The parent is added as an
-        observer to the child item.
+        differs, so a matching child records nothing. The parent is recorded in the
+        child's parent table, through which the child forwards its changes.
 
         Args:
             location: The location of the child item within the tracking structure.
@@ -811,7 +836,7 @@ class TrackBase:
     def _tracking_link_child(
         self, location: str | None, trackable_item: "TrackBase", sync_lock: bool = False
     ) -> None:
-        """Register a child, merge its tree lock with this one and observe it.
+        """Register a child, merge its tree lock with this one and forward from it.
 
         Args:
             location: The location of the child item within the tracking structure.
@@ -828,7 +853,9 @@ class TrackBase:
                 "location": location,
                 "item": trackable_item,
             }
-            trackable_item._tracking_parents[self._tracking_uuid] = weakref.ref(self)
+            trackable_item._tracking_parents[self._tracking_uuid] = (
+                trackable_item._tracking_parent_ref(self)
+            )
             if sync_lock:
                 desired = trackable_item._tracking_any_parent_locks()
                 if desired != trackable_item._tracking_locked:
@@ -836,7 +863,6 @@ class TrackBase:
                         trackable_item.lock()
                     else:
                         trackable_item.unlock()
-            trackable_item.tracking_add_observer(self._tracking_notify_observers, weak=True)
         finally:
             for lock in reversed(held):
                 lock.release()
@@ -918,16 +944,51 @@ class TrackBase:
             stack.extend(entry["item"] for entry in node._tracking_child_tracked_items.values())
             stack.extend(node._tracking_live_parents())
 
-    def _tracking_live_parents(self) -> list["TrackBase"]:
-        """Return the parents still alive, pruning dead references."""
-        parents: list[TrackBase] = []
-        for uuid, ref in list(self._tracking_parents.items()):
+    def _tracking_parent_ref(self, parent: "TrackBase") -> "weakref.ref[TrackBase]":
+        """Return a weak reference to ``parent`` that removes its own entry when it dies.
+
+        The callback can run in any thread at any time, including during garbage
+        collection, so it takes no lock and runs no user code: one ``dict.pop`` on this
+        child's parent table, found through a weak reference to the child. It removes the
+        entry only if it still holds this reference. Readers take their snapshot
+        through ``_tracking_parent_items``, which tolerates the pop.
+        """
+        child_ref = weakref.ref(self)
+        uuid = parent._tracking_uuid
+
+        def forget(ref: weakref.ref[TrackBase]) -> None:
+            child = child_ref()
+            if child is None:
+                return
+            parents = child._tracking_parents
+            if parents.get(uuid) is ref:
+                parents.pop(uuid, None)
+
+        return weakref.ref(parent, forget)
+
+    def _tracking_parent_items(self) -> list[tuple[str, "TrackBase"]]:
+        """Return ``(uuid, parent)`` for the live parents, in link order.
+
+        A parent's death callback may remove an entry while the snapshot is taken (it
+        can run during any allocation), which makes ``dict`` iteration raise
+        ``RuntimeError``; the snapshot is simply retried.
+        """
+        while True:
+            try:
+                refs = list(self._tracking_parents.items())
+            except RuntimeError:
+                continue
+            break
+        items: list[tuple[str, TrackBase]] = []
+        for uuid, ref in refs:
             parent = ref()
-            if parent is None:
-                self._tracking_parents.pop(uuid, None)
-            else:
-                parents.append(parent)
-        return parents
+            if parent is not None:
+                items.append((uuid, parent))
+        return items
+
+    def _tracking_live_parents(self) -> list["TrackBase"]:
+        """Return the parents still alive."""
+        return [parent for _uuid, parent in self._tracking_parent_items()]
 
     def _tracking_locks_child(self, child: "TrackBase") -> bool:
         """Return True if this parent wants ``child`` to be locked.
@@ -1030,7 +1091,7 @@ class TrackBase:
 
         This method unregisters a specified child tracked item from the tracking
         structure, ensuring that it is no longer monitored for changes. It also
-        removes the parent as an observer from the child item, breaking the
+        removes the parent from the child's parent table, breaking the
         relationship between the parent and child in the tracking system. A child
         that still has another parent keeps its lock. One left with none, and cut
         off from this instance, gets a fresh lock with whatever is connected to it.
@@ -1047,7 +1108,6 @@ class TrackBase:
                 return
             self._tracking_child_tracked_items.pop(trackable_item._tracking_uuid, None)
             trackable_item._tracking_parents.pop(self._tracking_uuid, None)
-            trackable_item.tracking_remove_observer(self._tracking_notify_observers)
             if not trackable_item._tracking_live_parents():
                 trackable_item._tracking_detach_lock(self)
 
@@ -1211,9 +1271,14 @@ class TrackBase:
         alive; once collected it is dropped silently during notification. A callable or
         builtin method owner that cannot be weakly referenced (for example a ``list``)
         falls back to a strong reference. A weakly registered temporary
-        lambda with no other reference is dropped. The parent-to-child link between
-        tracked objects is registered weakly so parents and children do not form a
-        reference cycle.
+        lambda with no other reference is dropped. Parents of a tracked object are not
+        observers: they are held weakly in a separate table and notified after every
+        observer registered here.
+
+        Registering an observer that is already registered, at any priority, does not add
+        a second entry: at a different priority the existing entry moves to the new
+        priority (it is called once, there), and at the same priority nothing changes.
+        Equal bound methods count as the same observer.
 
         An observer that raises does not stop later observers. After all have run, one
         failure is re-raised as is and several are raised as an ``ExceptionGroup``; the
@@ -1230,12 +1295,33 @@ class TrackBase:
 
         """
         with _TreeLockHold(self):
-            entries = self._tracking_observers.setdefault(priority, [])
             if observer == self._tracking_notify_observers:
                 return
-            if any(entry.matches(observer) for entry in entries):
-                return
-            entries.append(_ObserverRef(observer, weak=weak))
+            bucket = self._tracking_observer_index.setdefault(_observer_key(observer), [])
+            for entry in list(bucket):
+                if not entry.alive():
+                    self._tracking_drop_observer_entry(entry)
+                elif entry.matches(observer):
+                    if entry.priority != priority:
+                        self._tracking_observers[entry.priority].remove(entry)
+                        entry.priority = priority
+                        self._tracking_observers.setdefault(priority, []).append(entry)
+                    return
+            new_entry = _ObserverRef(observer, weak=weak, priority=priority)
+            self._tracking_observers.setdefault(priority, []).append(new_entry)
+            self._tracking_observer_index.setdefault(new_entry.key, []).append(new_entry)
+
+    def _tracking_drop_observer_entry(self, entry: _ObserverRef) -> None:
+        """Remove ``entry`` from the priority table and the lookup index."""
+        entries = self._tracking_observers.get(entry.priority)
+        if entries is not None and entry in entries:
+            entries.remove(entry)
+        bucket = self._tracking_observer_index.get(entry.key)
+        if bucket is not None:
+            if entry in bucket:
+                bucket.remove(entry)
+            if not bucket:
+                del self._tracking_observer_index[entry.key]
 
     def tracking_remove_observer(self, observer: Callable) -> None:
         """Remove an observer from the list of observers for tracking changes.
@@ -1255,6 +1341,11 @@ class TrackBase:
                 self._tracking_observers[priority] = [
                     entry for entry in entries if entry.alive() and not entry.matches(observer)
                 ]
+            index: dict[tuple[Any, ...], list[_ObserverRef]] = {}
+            for entries in self._tracking_observers.values():
+                for entry in entries:
+                    index.setdefault(entry.key, []).append(entry)
+            self._tracking_observer_index = index
 
     def tracking_changes(self, most_recent: int | None = None) -> list[ChangeLogEntry]:
         """Return a copy of the recorded change log entries.
@@ -1357,13 +1448,20 @@ class TrackBase:
             for entry in list(entries):
                 observer = entry.get()
                 if observer is None:
-                    if entry in entries:
-                        entries.remove(entry)
+                    self._tracking_drop_observer_entry(entry)
                     continue
                 try:
                     observer(change_log_entry)
                 except Exception as exc:
                     failures.append(exc)
+        # Parents come after every user observer, in link order. The snapshot is taken
+        # now, so a parent an observer unlinked this round is not in it; one unlinked by
+        # another parent's observer still drops the entry in its own source check.
+        for _uuid, parent in self._tracking_parent_items():
+            try:
+                parent._tracking_notify_observers(change_log_entry)
+            except Exception as exc:
+                failures.append(exc)
         if not failures:
             return
         note = (

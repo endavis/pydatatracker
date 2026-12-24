@@ -320,6 +320,7 @@ pytest_add_cli_args_test_selection = [
     "tests/test_constructor_options.py",
     "tests/test_convert_item_hook.py",
     "tests/test_copy_semantics.py",
+    "tests/test_dead_parents.py",
     "tests/test_exporters.py",
     "tests/test_init_repr_subclass.py",
     "tests/test_list_uuid_tree_equal_items.py",
