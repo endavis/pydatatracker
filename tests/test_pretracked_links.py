@@ -107,14 +107,14 @@ def test_attr_dynamic_declared_and_late_monitor(auto: bool) -> None:
     assert _is_child(holder2, holder2.late)  # type: ignore[attr-defined]
 
 
-def test_unlink_on_removal_gives_fresh_lock() -> None:
+def test_unlink_on_removal_keeps_the_lock() -> None:
     parent = TrackedDict()
     child = TrackedDict({"x": 0})
     parent["a"] = child
     assert child._tracking_tree_lock is parent._tracking_tree_lock
     del parent["a"]
     assert not _is_child(parent, child)
-    assert child._tracking_tree_lock is not parent._tracking_tree_lock
+    assert child._tracking_tree_lock is parent._tracking_tree_lock
     before = len(parent.tracking_changes())
     child["x"] = 1
     assert len(parent.tracking_changes()) == before

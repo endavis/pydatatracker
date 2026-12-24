@@ -169,6 +169,47 @@ def test_bench_children_move_subtree(benchmark: Any, size: int) -> None:
 
 
 @pytest.mark.benchmark
+@pytest.mark.parametrize("size", SIZES)
+def test_bench_children_lock_merge(benchmark: Any, size: int) -> None:
+    """Benchmark merging the tree locks of two trees that each hold `size` children."""
+
+    def setup() -> tuple[tuple[TrackedDict, TrackedDict], dict[str, Any]]:
+        first, second = _child_dict(size), _child_dict(size)
+        assert len(second._tracking_child_tracked_items) == size
+        return (first, second), {}
+
+    def merge(first: TrackedDict, second: TrackedDict) -> None:
+        # Both trees stay referenced by the arguments, so no group is freed mid-measure.
+        group, other = first._tracking_tree_lock, second._tracking_tree_lock
+        group.acquire()
+        other.acquire()
+        group.merge(other)
+        other.release()
+        group.release()
+        assert first._tracking_tree_lock is second._tracking_tree_lock
+
+    benchmark.pedantic(merge, setup=setup, rounds=ROUNDS, iterations=1)
+
+
+@pytest.mark.benchmark
+@pytest.mark.parametrize("size", SIZES)
+def test_bench_children_unlink_step(benchmark: Any, size: int) -> None:
+    """Benchmark the unlink step alone for a subtree of `size` children."""
+
+    def setup() -> tuple[tuple[TrackedDict, TrackedDict], dict[str, Any]]:
+        root = TrackedDict({"a": _child_dict(size)})
+        subtree = root["a"]
+        assert len(subtree._tracking_child_tracked_items) == size
+        return (root, subtree), {}
+
+    def unlink(root: TrackedDict, subtree: TrackedDict) -> None:
+        root._tracking_remove_child_tracked_item(subtree)
+        assert subtree._tracking_tree_lock is root._tracking_tree_lock
+
+    benchmark.pedantic(unlink, setup=setup, rounds=ROUNDS, iterations=1)
+
+
+@pytest.mark.benchmark
 @pytest.mark.parametrize("depth", DEPTHS)
 def test_bench_children_depth_build(benchmark: Any, depth: int) -> None:
     """Benchmark building a nested tracked chain `depth` levels deep."""

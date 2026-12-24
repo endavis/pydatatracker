@@ -94,11 +94,11 @@ child["x"] = 1  # parent records an entry at "c:x"
   locked container is still rejected. Storing a locked standalone child into an unlocked
   container unlocks it. `unlock()` on one parent leaves the child locked while another parent
   still locks it. `unlock()` on the child itself raises `RuntimeError` while any parent locks it. For a `TrackedAttr` parent, locking the attribute that holds the child counts.
-- **Thread locks.** Linking merges the two trees onto one lock; see [Threading](threading.md).
+- **Thread locks.** Linking merges the two trees onto one lock group; see [Threading](threading.md).
 - **Cycles.** A value that would close a cycle (the container itself, or anything that already
   holds the container below it) is stored but not linked, so it does not forward.
 - **Unlinking.** Removing or overwriting the child unlinks it from that parent. A child left
-  with no parent gets a lock of its own.
+  with no parent keeps sharing the lock of the tree it left; `copy()` gives an independent one.
 
 Migration: before this behavior, a pre-built child was stored without being linked. To keep a
 snapshot that does not forward, lock or share a thread lock, store `child.copy()` or a plain value.

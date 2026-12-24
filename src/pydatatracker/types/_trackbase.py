@@ -72,28 +72,149 @@ _TrackingKind = Literal["TrackedDict", "TrackedList", "TrackedAttr", ""]
 _TREE_MISSING: Any = object()
 
 
-def _lock_owned(lock: Any) -> bool:
-    """Return True if the calling thread holds the given ``RLock``.
+_get_ident = threading.get_ident
 
-    Relies on ``RLock._is_owned``, which CPython provides on every supported
-    version; ``tests/test_thread_safety.py`` pins that it exists.
+
+class _LockGroup:
+    """The tree lock of a set of linked containers, merged with a single pointer.
+
+    Every container points at a group. Linking two trees merges their groups: the
+    lighter one gets ``parent`` set to the heavier, so no container is rewritten.
+    Only a thread holding both locks merges. A thread waiting on a group that was
+    merged away re-checks ``parent`` once it has the lock and retries on the root.
+
+    The group records the owning thread and the recursion depth itself, so nothing
+    reads a private attribute of ``threading.RLock``.
+
+    Attributes:
+        lock: The underlying reentrant lock.
+        parent: The group this one was merged into, or None for a root.
+        owner: Thread id of the holder, or None when free.
+        depth: Units held by ``owner``, counting units forwarded from merged groups.
+        weight: Number of groups merged into this root, itself included.
+        forward: The group that took over this one's units at a merge, while held.
+
     """
-    return bool(lock._is_owned())
+
+    __slots__ = ("depth", "forward", "lock", "owner", "parent", "weight")
+
+    def __init__(self) -> None:
+        self.lock: Any = threading.RLock()
+        self.parent: _LockGroup | None = None
+        self.owner: int | None = None
+        self.depth = 0
+        self.weight = 1
+        self.forward: _LockGroup | None = None
+
+    def root(self) -> "_LockGroup":
+        """Return the root group, shortening the path walked (path halving).
+
+        Takes no lock and does not rely on the GIL. It only writes a pointer to an
+        ancestor, which is a valid answer at any later time: ``parent`` is set once,
+        from None, by the thread that holds the lock, and never reset.
+        """
+        group = self
+        while (up := group.parent) is not None:
+            above = up.parent
+            if above is None:
+                return up
+            group.parent = above
+            group = above
+        return group
+
+    def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
+        """Take the lock and record the owning thread; same contract as ``RLock.acquire``."""
+        if not self.lock.acquire(blocking, timeout):
+            return False
+        self.owner = _get_ident()
+        self.depth += 1
+        return True
+
+    def release(self) -> None:
+        """Release one unit of this group and one of each group it forwards to.
+
+        Raises:
+            RuntimeError: The calling thread does not own this group.
+
+        """
+        if self.owner != _get_ident():
+            raise RuntimeError("cannot release a tree lock this thread does not hold")
+        group: _LockGroup | None = self
+        while group is not None:
+            following = group.forward
+            group.depth -= 1
+            if group.depth == 0:
+                # Clear before the lock goes: after that another thread may own it.
+                group.owner = None
+                group.forward = None
+            group.lock.release()
+            group = following
+
+    def _is_owned(self) -> bool:
+        """Return True if the calling thread holds this group (the lock-protocol name)."""
+        return self.owner == _get_ident()
+
+    def __enter__(self) -> bool:
+        return self.acquire()
+
+    def __exit__(self, *exc: object) -> None:
+        self.release()
+
+    def merge(self, other: "_LockGroup") -> "_LockGroup":
+        """Merge two root groups and return the survivor. The caller holds both.
+
+        The heavier group survives; ``self`` on a tie. The survivor is taken as many
+        more times as the loser is held (reentrant, so it cannot block) and the loser
+        forwards to it. A thread that holds the loser more than once then stays
+        protected after the inner holds end.
+
+        Args:
+            other: The other root group.
+
+        Returns:
+            The group that is now the root of both.
+
+        """
+        if other is self:
+            return self
+        survivor, loser = (other, self) if other.weight > self.weight else (self, other)
+        held = loser.depth
+        for _ in range(held):
+            survivor.lock.acquire()
+        survivor.depth += held
+        survivor.weight += loser.weight
+        if held:
+            survivor.owner = _get_ident()
+            loser.forward = survivor
+        # Last: a thread that sees the pointer sees a finished merge.
+        loser.parent = survivor
+        return survivor
+
+
+def _lock_owned(group: Any) -> bool:
+    """Return True if the calling thread holds the given tree lock group."""
+    return bool(group.owner == _get_ident())
 
 
 def _acquire_node_lock(node: Any) -> Any:
-    """Acquire ``node``'s current tree lock and return the lock object held.
+    """Acquire ``node``'s tree lock group and return it.
 
-    A merge can swap a node's lock while this thread waits on the old one, so
-    the lock is re-read after acquiring and the acquire is retried if it moved.
-    The caller must release the returned object, not ``node._tracking_tree_lock``.
+    A merge can move a node's group while this thread waits on the old one, so the
+    group is checked to still be a root once its lock is held, and the acquire is
+    retried on the root if it is not. The caller must release the returned group.
     """
+    group = node._tracking_group
     while True:
-        lock = node._tracking_tree_lock
-        lock.acquire()
-        if node._tracking_tree_lock is lock:
-            return lock
-        lock.release()
+        if group.parent is not None:
+            group = node._tracking_tree_lock
+        group.lock.acquire()
+        if group.parent is None:
+            group.owner = _get_ident()
+            group.depth += 1
+            return group
+        # Merged away while waiting: leave it as it was and retry on the root.
+        group.lock.release()
+        group = node._tracking_tree_lock
 
 
 def _run_lock_notifications(pending: list[Callable[[], None]], operation: str) -> None:
@@ -555,7 +676,7 @@ class _ObserverRef:
 
 _TRACKING_RUNTIME_KEYS: frozenset[str] = frozenset(
     {
-        "_tracking_tree_lock",
+        "_tracking_group",
         "_tracking_uuid",
         "_tracking_observers",
         "_tracking_observer_index",
@@ -599,9 +720,10 @@ class TrackBase:
     parent-child relationships for tracked objects.
 
     Thread safety: every tree of tracked containers shares one
-    ``threading.RLock`` that is held for the whole of each mutating call, so
-    concurrent mutation of one tree is serialised. Linking a tracked container
-    into another tree merges the two trees onto one lock. Reads are not locked. See
+    lock that is held for the whole of each mutating call, so concurrent mutation
+    of one tree is serialised. Linking a tracked container into another tree
+    merges the two locks with one pointer; unlinking never splits them. Reads are
+    not locked. See
     ``docs/usage/threading.md``.
 
     Copy semantics: ``copy.copy``, ``copy.deepcopy`` and ``pickle`` build an
@@ -716,6 +838,28 @@ class TrackBase:
         """When this object was created, as a timezone-aware UTC datetime. Read-only."""
         return self._tracking_created
 
+    @property
+    def _tracking_tree_lock(self) -> Any:
+        """The root lock group of this container's tree (merges leave the old one stale).
+
+        Points the container at the root, so groups merged away can be freed.
+
+        Raises:
+            AttributeError: Before the runtime state exists.
+
+        """
+        group = self._tracking_group
+        if group.parent is None:
+            return group
+        root = group.root()
+        self.__dict__["_tracking_group"] = root
+        return root
+
+    @_tracking_tree_lock.setter
+    def _tracking_tree_lock(self, lock: threading.RLock) -> None:
+        """Replace the lock of this container's root group (tests install their own)."""
+        self._tracking_group.root().lock = lock
+
     def _tracking_reset_runtime_state(self) -> None:
         """Create the per-object runtime state: lock, identity, observers and history.
 
@@ -723,8 +867,8 @@ class TrackBase:
         ``_tracking_max_changes`` to be set first.
 
         """
-        # One lock per tree: a root owns it, a linked child adopts its parent's.
-        self._tracking_tree_lock: threading.RLock = threading.RLock()
+        # One group per tree: a root owns one, linking merges it with the child's.
+        self._tracking_group: _LockGroup = _LockGroup()
         self._tracking_uuid = _new_id()
         self._tracking_observers: dict[int, list[_ObserverRef]] = {}
         # The same entries keyed by ``_observer_key``, so a duplicate is a lookup.
@@ -1075,79 +1219,36 @@ class TrackBase:
     def _tracking_acquire_for_link(self, child: "TrackBase") -> list[Any]:
         """Hold the locks needed to link ``child`` here and merge their trees into one.
 
-        Which lock survives depends on which this thread already holds, so the lock
-        the caller is inside of stays valid. Returns the locks to release, in
-        acquire order.
-
-        Raises:
-            RuntimeError: This thread is already inside both trees (for example an
-                observer of one tree storing one of its nodes into the other).
-                Nothing is linked.
+        A group this thread already holds is taken first, so the lock the caller is
+        inside of stays valid; otherwise the two are taken in ``id`` order of their
+        locks. A thread that holds both merges them without taking either again, so
+        an observer of one tree can store one of its nodes into another. Returns the
+        groups to release, in acquire order.
 
         """
         while True:
-            parent_lock = self._tracking_tree_lock
-            child_lock = child._tracking_tree_lock
-            if parent_lock is child_lock:
-                parent_lock.acquire()
-                if (
-                    self._tracking_tree_lock is parent_lock
-                    and child._tracking_tree_lock is parent_lock
-                ):
-                    return [parent_lock]
-                parent_lock.release()
-                continue
-            parent_owned = _lock_owned(parent_lock)
-            child_owned = _lock_owned(child_lock)
+            parent_group = self._tracking_tree_lock
+            child_group = child._tracking_tree_lock
+            if parent_group is child_group:
+                return [_acquire_node_lock(self)]
+            parent_owned = _lock_owned(parent_group)
+            child_owned = _lock_owned(child_group)
             if parent_owned and child_owned:
-                raise RuntimeError(
-                    "Cannot link a tracked container while this thread is mutating both "
-                    "trees: an observer of one tree stored one of its nodes into the other."
-                )
+                parent_group.merge(child_group)
+                return []
             if parent_owned:
-                order = [parent_lock, child_lock]
+                order = [parent_group, child_group]
             elif child_owned:
-                order = [child_lock, parent_lock]
+                order = [child_group, parent_group]
             else:
-                order = sorted((parent_lock, child_lock), key=id)
-            for lock in order:
-                lock.acquire()
-            if self._tracking_tree_lock is parent_lock and child._tracking_tree_lock is child_lock:
-                if child_owned:
-                    self._tracking_join_component(self, child_lock)
-                else:
-                    self._tracking_join_component(child, parent_lock)
+                order = sorted((parent_group, child_group), key=lambda group: id(group.lock))
+            for group in order:
+                group.acquire()
+            if parent_group.parent is None and child_group.parent is None:
+                parent_group.merge(child_group)
                 return order
-            for lock in reversed(order):
-                lock.release()
-
-    @staticmethod
-    def _tracking_join_component(start: "TrackBase", winner: Any) -> None:
-        """Give ``winner`` to every node connected to ``start`` that shares its lock.
-
-        Walks children and live parents. Callers hold both the lock being replaced
-        and ``winner``, so no other thread holds a lock that is about to change.
-
-        Args:
-            start: The node whose connected tree is moved onto ``winner``.
-            winner: The lock the whole component ends up sharing.
-
-        """
-        loser = start._tracking_tree_lock
-        if loser is winner:
-            return
-        visited: set[int] = set()
-        stack: list[TrackBase] = [start]
-        while stack:
-            node = stack.pop()
-            if id(node) in visited or node._tracking_tree_lock is not loser:
-                continue
-            # Equivalent mutants (#180): Rewritten nodes fail the `is not loser` check, which
-            # already skips them.
-            visited.add(id(node))  # pragma: no mutate
-            node._tracking_tree_lock = winner
-            stack.extend(entry["item"] for entry in node._tracking_child_tracked_items.values())
-            stack.extend(node._tracking_live_parents())
+            for group in reversed(order):
+                group.release()
 
     def _tracking_parent_ref(self, parent: "TrackBase") -> "weakref.ref[TrackBase]":
         """Return a weak reference to ``parent`` that removes its own entry when it dies.
@@ -1247,25 +1348,24 @@ class TrackBase:
         if not foreign:
             return
         while True:
-            mine = self._tracking_tree_lock
-            others = [node._tracking_tree_lock for node in foreign]
-            locks = {id(item): item for item in [mine, *others]}
-            if any(_lock_owned(item) for item in locks.values()):
+            groups = {
+                id(group): group
+                for group in [self._tracking_tree_lock, *(n._tracking_tree_lock for n in foreign)]
+            }
+            if len(groups) == 1 or any(_lock_owned(group) for group in groups.values()):
                 return
-            order = sorted(locks.values(), key=id)
-            for item in order:
-                item.acquire()
+            order = sorted(groups.values(), key=lambda group: id(group.lock))
+            for group in order:
+                group.acquire()
             try:
-                if self._tracking_tree_lock is mine and all(
-                    node._tracking_tree_lock is seen_lock
-                    for node, seen_lock in zip(foreign, others, strict=True)
-                ):
-                    for node in foreign:
-                        self._tracking_join_component(node, mine)
+                if all(group.parent is None for group in order):
+                    survivor = order[0]
+                    for group in order[1:]:
+                        survivor = survivor.merge(group)
                     return
             finally:
-                for item in reversed(order):
-                    item.release()
+                for group in reversed(order):
+                    group.release()
 
     def _tracking_scan_foreign(
         self,
@@ -1275,7 +1375,7 @@ class TrackBase:
         foreign: list["TrackBase"],
         seen: set[int],
     ) -> None:
-        """Collect trackable values under ``value`` whose tree lock is not ``lock``.
+        """Collect trackable values under ``value`` whose lock group is not ``lock``.
 
         Only builtin containers are read: ``materialises_iterables`` has already
         turned sets, deques, views, iterators and mapping-like arguments into lists
@@ -1286,7 +1386,7 @@ class TrackBase:
             top: True for a direct argument or a pair, whose containers are always
                 scanned; below that, containers are scanned only with
                 ``tracking_auto_convert`` on.
-            lock: The lock of the instance being mutated.
+            lock: The lock group of the instance being mutated.
             foreign: Receives the values found.
             seen: Ids of the plain containers already scanned.
 
@@ -1314,9 +1414,9 @@ class TrackBase:
         This method unregisters a specified child tracked item from the tracking
         structure, ensuring that it is no longer monitored for changes. It also
         removes the parent from the child's parent table, breaking the
-        relationship between the parent and child in the tracking system. A child
-        that still has another parent keeps its lock. One left with none, and cut
-        off from this instance, gets a fresh lock with whatever is connected to it.
+        relationship between the parent and child in the tracking system. Unlinking
+        never changes lock groups: the child keeps sharing the lock of the tree it was
+        removed from (``copy()`` gives an independent one).
 
         Args:
             trackable_item: The child item to be removed from the tracking structure.
@@ -1330,33 +1430,6 @@ class TrackBase:
                 return
             self._tracking_child_tracked_items.pop(trackable_item._tracking_uuid, None)
             trackable_item._tracking_parents.pop(self._tracking_uuid, None)
-            if not trackable_item._tracking_live_parents():
-                trackable_item._tracking_detach_lock(self)
-
-    def _tracking_detach_lock(self, old_parent: "TrackBase") -> None:
-        """Move what is connected to this item onto one fresh lock.
-
-        Does nothing if the walk reaches ``old_parent``: the item is still connected
-        to it through a shared descendant, so the tree stays whole.
-
-        Args:
-            old_parent: The parent this item was just unlinked from.
-
-        """
-        visited: dict[int, TrackBase] = {}
-        stack: list[TrackBase] = [self]
-        while stack:
-            node = stack.pop()
-            if node is old_parent:
-                return
-            if id(node) in visited:
-                continue
-            visited[id(node)] = node
-            stack.extend(entry["item"] for entry in node._tracking_child_tracked_items.values())
-            stack.extend(node._tracking_live_parents())
-        fresh = threading.RLock()
-        for node in visited.values():
-            node._tracking_tree_lock = fresh
 
     def _tracking_copy_payload(self) -> Any:
         """Return the container contents for a copy; the base has none.

@@ -16,20 +16,22 @@ Concurrent mutation of one tree of tracked containers is safe. The choice is rec
 
 ## The model
 
-- Each tree shares one `threading.RLock`. A root owns it; a child adopts its parent's lock when it
-  is linked, and so does everything under it.
-- Linking an already-tracked container that has a lock of its own (see
+- Each tree shares one lock group. Every container points at a group that holds one
+  `threading.RLock` and records the thread that owns it. A root has a group of its own; linking a
+  child merges the child's group with its parent's.
+- Linking an already-tracked container that has a group of its own (see
   [Storing an already-tracked container](basics.md#storing-an-already-tracked-container)) merges
-  the two trees onto one lock, permanently. The thread that links takes the locks in a fixed
-  order before it mutates, and threads waiting on the replaced lock move to the surviving one.
-  Merged trees run serially from then on.
+  the two trees with one pointer, permanently: the lighter group points at the heavier, and no
+  node under either is visited. Only a thread that holds both locks merges. A thread that waited on
+  the group that was merged away re-checks once it has the lock and moves to the surviving one.
+  Merged trees run serially from then on. Only this lock step takes constant time: the cycle check
+  and the recorded `repr` of a link still walk the linked subtree.
 - Every mutating call holds the lock from the lock check to the last observer, so the mutation, its
   history entry and its forwarding to parents are one step. Mutations of one tree are serialised.
 - Separate trees have separate locks and run in parallel.
-- Unlinking a child (pop, delete, overwrite, clear, attribute reassignment) from its last parent
-  gives it, and whatever is connected to it, a fresh lock of its own. A child that still has
-  another parent, or that stays connected to the old parent through a shared descendant, keeps its
-  lock. The former parent's side is never split back into separate locks.
+- Unlinking a child (pop, delete, overwrite, clear, attribute reassignment) never changes locks. A
+  removed container keeps sharing the lock of the tree it left and keeps serialising with it, which
+  costs parallelism only. Use `copy()` for an independent container with a lock of its own.
 
 ## What is not locked
 
@@ -58,14 +60,14 @@ Concurrent mutation of one tree of tracked containers is safe. The choice is rec
 Observers run with the tree lock held.
 
 - An observer that mutates another tree while a thread in that tree does the reverse can deadlock.
-- An observer that stores a node of its own tree into another tree, while this thread is already
-  mutating both, raises `RuntimeError` and links nothing.
+- An observer that stores a node of its own tree into another tree, while this thread already holds
+  both locks, links the node and merges the two trees; both locks are free once the call ends.
 - `async_queue_observer` with an `asyncio` queue never blocks. With a bounded sync queue, `put`
   blocks while the lock is held; if the consumer thread mutates the same tree, that deadlocks.
 
 ## Copying and pickling
 
-`copy.copy`, `copy.deepcopy` and `pickle` do not carry the lock; the copy gets a fresh one.
+`copy.copy`, `copy.deepcopy` and `pickle` do not carry the lock group; the copy gets a fresh one.
 
 Each node is read under its tree lock, but a whole-tree `deepcopy` is not atomic against
 concurrent mutation of the tree. See [Copying and pickling](basics.md#copying-and-pickling) and
