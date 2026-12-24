@@ -21,6 +21,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `unlock()` before deleting a locked attribute, and expect a `remove` entry in
   `tracking_changes()` for each delete.
 
+### Changed
+
+- Removed the template skeleton's example scripts, the deployment and example pages, and the
+  development-workflow half of the usage guide, which described a CLI and server this package does
+  not have. `examples/` now holds three runnable scripts that use the package (#211).
+
 ### Fixed
 
 - A stored or removed value whose `repr()` raises no longer leaves the container changed with no

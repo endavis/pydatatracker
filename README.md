@@ -53,7 +53,7 @@ doit docs_serve  # Opens at http://127.0.0.1:8000
 
 Key documentation files:
 - [Installation Guide](docs/getting-started/installation.md) - Setup instructions
-- [Usage Guide](docs/usage/basics.md) - Package usage, development workflows and commands
+- [Usage Guide](docs/usage/basics.md) - Package usage: history, observers, exporters, locking
 - [Architecture Notes](docs/development/architecture.md) - How containers, change logs and observers fit together
 - [API Reference](docs/reference/api.md) - Complete API documentation
 - [Extensions Guide](docs/development/extensions.md) - Optional tools and extensions
@@ -209,7 +209,7 @@ doit code_cleanup       # Clean build artifacts and caches
 doit deps_update   # Update dependencies and run tests
 ```
 
-See the [Usage Guide](docs/usage/basics.md) for comprehensive documentation of all development workflows.
+See the [Doit Tasks Reference](docs/development/doit-tasks-reference.md) for every development task.
 
 ## Running Tests
 
@@ -224,7 +224,7 @@ doit code_coverage
 open tmp/htmlcov/index.html
 
 # Advanced: Run specific test directly
-uv run pytest tests/test_example.py::test_version -v
+uv run pytest tests/test_version.py::test_version_matches_installed_metadata -v
 ```
 
 ## Code Quality
@@ -316,7 +316,3 @@ See [CHANGELOG.md](CHANGELOG.md) for release history.
 ## License
 
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
-
-## Acknowledgments
-
-- Add acknowledgments here

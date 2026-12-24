@@ -131,4 +131,4 @@ uv pip install pydatatracker
 
 - Read the [Usage Guide](../usage/basics.md) to learn how to use the package
 - Check the [API Reference](../reference/api.md) for detailed documentation
-- See [Examples](../examples/README.md) for usage examples
+- Run the scripts in [`examples/`](https://github.com/endavis/pydatatracker/tree/main/examples) for usage examples
