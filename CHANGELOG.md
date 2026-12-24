@@ -77,9 +77,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reassignment) now keeps sharing that tree's lock instead of getting a fresh one, which costs
   parallelism only; use `copy()` for an independent container with a lock of its own. An observer
   that stores a node of its tree into another tree while this thread holds both locks now links the
-  node and merges the trees instead of raising `RuntimeError`. A store made by a
-  `_tracking_convert_item` hook can still deadlock when two threads link in opposite directions.
-  The private `RLock._is_owned` is no longer used.
+  node and merges the trees instead of raising `RuntimeError`. The private `RLock._is_owned` is
+  no longer used.
 - `build_observer_from_config` and `load_observers_from_json` errors name the observer type, the
   missing key or bad callable path, and (for the loader) the entry's index. A missing key is a
   `ConfigKeyError`, a `KeyError` subclass; the exception types are otherwise unchanged (#228).
@@ -134,14 +133,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   outside the package instead of a line inside `changelog.py`, and the recorded stack skips the
   package's own frames, so its 25-frame limit counts caller frames only (#219).
   `add_to_ignore_in_stack` is now documented in the debugging guide.
+- Two threads whose `_tracking_convert_item` hooks return nodes of each other's trees no longer
+  deadlock (#225). The hook still runs once per stored value, inside the mutation, and sees the
+  container state it saw before. When the other tree's lock is free the link is made at once; when
+  it is busy, the call finishes without it and the link is made, with both locks taken in `id`
+  order, as the outermost tracked call on that thread ends, before it returns. Until then the value
+  is stored but not yet linked: changes to it are not forwarded and the trees are not merged. A
+  call that fails leaves nothing behind. The same holds for `tracking_add_attribute_to_monitor`,
+  construction with `tracking_parent=`, and a hook that mutates its own container or builds a
+  container around a node of another tree.
 - A long-lived child stored into many short-lived parents no longer collects one dead observer
   entry per parent, so a store stays constant-cost; a collected parent leaves nothing on its
   children (#216).
 - Two threads that link each other's trees no longer deadlock when the tracked value comes in
   a list or tuple of pairs, a generator, a `deque`, a set, a dict view or an object with
   `keys()`, through `update`, `|=`, `extend`, `+=` or slice assignment (#214). Those arguments
-  are read once, before the first tree lock is taken. Only a value made by a
-  `_tracking_convert_item` hook can still deadlock. `extend`, `+=`, `update`, `|=` and slice
+  are read once, before the first tree lock is taken. `extend`, `+=`, `update`, `|=` and slice
   assignment on a locked container now raise `RuntimeError` without consuming a generator
   argument (`+=` used to read it first).
 - A former parent no longer records an entry for a container it has stopped holding, for example

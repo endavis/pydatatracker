@@ -46,14 +46,24 @@ Concurrent mutation of one tree of tracked containers is safe. The choice is rec
 ## Unsupported
 
 - Re-parenting a container while another thread uses it.
-- Linking two trees from two threads at once through a value that a `_tracking_convert_item` hook
-  makes can deadlock, as can an observer that does the reverse of another thread (below). Every
-  other value a call links is seen before the call takes its first tree lock: the arguments of
+- An observer that mutates another tree while a thread in that tree does the reverse can deadlock
+  (below). So can code that holds a tree lock itself and then calls into another tree.
+- No thread waits for a second tree lock while it holds one when it links a value. Most values are
+  seen before the call takes its first tree lock: the arguments of
   `update` and `|=` (a mapping, an object with `keys()`, a list or tuple of pairs, a generator,
   keyword data), of `extend`, `+=` and slice assignment (a list, tuple, `deque`, set, dict view or
   generator), and of `insert`, `append`, `setdefault` and item assignment. A generator, set,
   `deque`, view or mapping-like argument is read once, up front, into a list or dict. A locked
   container raises `RuntimeError` without reading it.
+- A value made by a `_tracking_convert_item` hook is seen only once the hook has run, inside the
+  mutation, which is when the hook sees the container as before. The hook runs once per stored
+  value. If the other tree's lock is free, the link is made at once. If it is busy, the call
+  finishes without waiting: the value is stored but not linked yet, and the thread links it, taking
+  both locks in `id` order, when its outermost tracked call ends and it holds no tree lock. Until
+  then changes to the value are not forwarded and the trees are not merged; observers of the call
+  see it unlinked. A call that fails, or a value removed meanwhile, links nothing. The same applies
+  to a hook that mutates its own container, a hook that builds a container around a node of another
+  tree, `tracking_add_attribute_to_monitor`, and construction with `tracking_parent=`.
 
 ## Observers
 

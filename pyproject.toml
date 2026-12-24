@@ -328,6 +328,7 @@ pytest_add_cli_args_test_selection = [
     "tests/test_init_repr_subclass.py",
     "tests/test_list_uuid_tree_equal_items.py",
     "tests/test_attribute_lock_and_originals.py",
+    "tests/test_hook_values.py",
     "tests/test_lock_acquisitions.py",
     "tests/test_lock_groups.py",
     "tests/test_lock_observer_failure.py",
