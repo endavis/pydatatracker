@@ -49,6 +49,11 @@ monitored attribute, including one added to monitoring after the lock, and store
 logs nothing. Unmonitored attributes can still be assigned. Locks are not counted: one
 `unlock()` (or `unlock(name)`) undoes any number of `lock()` calls.
 
+`lock()` protects the whole tree: `unlock()` on a child raises `RuntimeError`, and changes and
+logs nothing, while any parent locks it. Unlock the parent instead; it unlocks every child that
+no other parent still locks. `unlock("name")` on a `TrackedAttr` is not refused: it clears that
+attribute's lock, but the object stays locked while a parent locks it, so writes are still rejected.
+
 If an observer raises during `lock()` or `unlock()`, the exception still reaches the caller,
 but only after every node in the tree is locked or unlocked and every `lock` or `unlock`
 entry is recorded. One failure is raised as is; several are raised together as an
@@ -77,7 +82,7 @@ child["x"] = 1  # parent records an entry at "c:x"
 - **Locks.** A child is locked while any of its parents locks it. Storing a child into a
   locked container is still rejected. Storing a locked standalone child into an unlocked
   container unlocks it. `unlock()` on one parent leaves the child locked while another parent
-  still locks it. For a `TrackedAttr` parent, locking the attribute that holds the child counts.
+  still locks it. `unlock()` on the child itself raises `RuntimeError` while any parent locks it. For a `TrackedAttr` parent, locking the attribute that holds the child counts.
 - **Thread locks.** Linking merges the two trees onto one lock; see [Threading](threading.md).
 - **Cycles.** A value that would close a cycle (the container itself, or anything that already
   holds the container below it) is stored but not linked, so it does not forward.
