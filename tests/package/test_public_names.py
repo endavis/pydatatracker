@@ -7,6 +7,7 @@ import copy
 import gc
 import importlib
 import pickle
+import sys
 import warnings
 import weakref
 from typing import Any, ClassVar
@@ -30,6 +31,16 @@ def _last(node: TrackedDict | TrackedList | TrackedAttr) -> ChangeLogEntry:
 
 def _old_warns(match: str) -> pytest.WarningsRecorder:
     return pytest.warns(DeprecationWarning, match=match)
+
+
+def _is_caller(filename: str) -> bool:
+    """Whether a warning raised at class creation names this file, the caller.
+
+    A mutation run wraps ``__init_subclass__``, so there the nearest frame outside the package
+    is mutmut's wrapper. In a normal run that module is not loaded and only this file passes.
+    """
+    wrapper = getattr(sys.modules.get("mutmut.mutation.trampoline"), "__file__", None)
+    return filename in {HERE, wrapper}
 
 
 # ---- tracking_uuid -------------------------------------------------------------------------
@@ -205,7 +216,7 @@ def test_override_of_old_method_warns_and_is_not_called_by_package() -> None:
                 calls.append("old")
                 super().lock()
 
-    assert rec[0].filename == HERE
+    assert _is_caller(rec[0].filename)
     parent = Mine()
     child: TrackedDict[Any, Any] = TrackedDict(tracking_parent=parent, tracking_location="k")
     parent.tracking_lock()
@@ -276,7 +287,7 @@ def test_old_convert_hook_works_warns_once_at_class_definition() -> None:
                 return super()._tracking_convert_item(value * 2, location)
 
     assert len(rec) == 1
-    assert rec[0].filename == HERE
+    assert _is_caller(rec[0].filename)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         lst = Old()
@@ -352,7 +363,7 @@ def test_old_fields_and_record_init_names() -> None:
             _tracking_record_init = True
 
     assert len(rec) == 2
-    assert all(r.filename == HERE for r in rec)
+    assert all(_is_caller(r.filename) for r in rec)
     assert Old._tracking_declared_fields == ("a",)
     obj = Old()
     obj.a = 1
@@ -465,6 +476,7 @@ def test_public_functions_and_classes_of_modules_are_listed() -> None:
             n
             for n, v in vars(mod).items()
             if not n.startswith("_")
+            and "__mutmut_" not in n  # the copies a mutation run adds
             and getattr(v, "__module__", None) == mod.__name__
             and (isinstance(v, type) or callable(v))
         }
@@ -511,7 +523,8 @@ def test_a_plain_mixin_with_the_old_hook_name_still_converts() -> None:
         class Doubled(Doubling, TrackedDict):
             pass
 
-    assert [w.filename for w in seen] == [__file__]
+    assert len(seen) == 1
+    assert _is_caller(seen[0].filename)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
 
