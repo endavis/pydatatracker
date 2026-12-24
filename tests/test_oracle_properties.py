@@ -11,7 +11,6 @@ location, a removed child no longer does, and a locked tree refuses every mutati
 Operations the audit found to diverge are left out, each naming the issue that will
 fix it:
 
-* index objects with ``__index__`` and float indexes (#215)
 * a child held twice: its stored location is not the first index (#217)
 * no-op calls are logged (#220), so no test asserts an entry count for them
 * ``pop`` of an unhashable key on an empty dict: ``dict`` raises ``KeyError``, the
@@ -58,7 +57,27 @@ _VALUES: st.SearchStrategy[Spec] = st.one_of(
     st.integers(0, 3).map(lambda number: ("plain_dict", number)),
 )
 _VALUE_LISTS = st.lists(_VALUES, max_size=3)
-_INDEXES = st.integers(-5, 5)
+
+
+class _IndexObject:
+    """Stands in for ``numpy.int64`` and friends: only ``__index__``."""
+
+    def __init__(self, value: int) -> None:
+        self.value = value
+
+    def __index__(self) -> int:
+        return self.value
+
+    def __repr__(self) -> str:
+        return f"_IndexObject({self.value})"
+
+
+_INDEXES = st.one_of(
+    st.integers(-5, 5),
+    st.booleans(),
+    st.integers(-5, 5).map(_IndexObject),
+    st.sampled_from([-1.0, 0.5, 1.5, 2.0]),
+)
 _OPTIONAL_INDEXES = st.one_of(st.none(), _INDEXES)
 _SLICES = st.builds(
     slice, _OPTIONAL_INDEXES, _OPTIONAL_INDEXES, st.one_of(st.none(), st.integers(-2, 2))
@@ -317,7 +336,7 @@ class _ListMachine(_OracleMachine):
         self.step(lambda c: operator.imul(c, times))
 
     @rule(index=_INDEXES, spec=_VALUES)
-    def insert(self, index: int, spec: Spec) -> None:
+    def insert(self, index: object, spec: Spec) -> None:
         spec = self.one(spec)
         self.step(lambda c: c.insert(index, self.build(spec)))
 
@@ -326,7 +345,7 @@ class _ListMachine(_OracleMachine):
         self.step(lambda c: c.remove(self.build(spec)))
 
     @rule(index=_OPTIONAL_INDEXES)
-    def pop(self, index: int | None) -> None:
+    def pop(self, index: object) -> None:
         self.step(lambda c: c.pop() if index is None else c.pop(index))
 
     @rule()
@@ -344,7 +363,7 @@ class _ListMachine(_OracleMachine):
         self.step(lambda c: c.sort(key=key, reverse=descending))
 
     @rule(index=_INDEXES, spec=_VALUES)
-    def setitem(self, index: int, spec: Spec) -> None:
+    def setitem(self, index: object, spec: Spec) -> None:
         spec = self.one(spec)
         self.step(lambda c: operator.setitem(c, index, self.build(spec)))
 
@@ -354,7 +373,7 @@ class _ListMachine(_OracleMachine):
         self.step(lambda c: operator.setitem(c, window, [self.build(s) for s in specs]))
 
     @rule(index=st.one_of(_INDEXES, _SLICES))
-    def delitem(self, index: int | slice) -> None:
+    def delitem(self, index: object) -> None:
         self.step(lambda c: operator.delitem(c, index))
 
     @rule()
@@ -363,7 +382,7 @@ class _ListMachine(_OracleMachine):
         assert type(self.tracked.copy()) is list
 
     @rule(index=st.one_of(_INDEXES, _SLICES))
-    def getitem(self, index: int | slice) -> None:
+    def getitem(self, index: object) -> None:
         assert _outcome(lambda c: c[index], self.tracked) == _outcome(
             lambda c: c[index], self.oracle
         )

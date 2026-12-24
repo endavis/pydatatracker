@@ -55,6 +55,13 @@ from ._trackbase import (
 )
 
 
+def _normalize_index(index: object) -> int:
+    """Return ``index`` as a plain ``int``, raising the ``TypeError`` ``list`` raises."""
+    if not hasattr(type(index), "__index__"):
+        raise TypeError(f"list indices must be integers or slices, not {type(index).__name__}")
+    return int(operator.index(index))  # type: ignore[arg-type]
+
+
 class TrackedList(TrackBase, list):
     """A list class that tracks changes to its items.
 
@@ -185,7 +192,8 @@ class TrackedList(TrackBase, list):
             item: The item to set, or an iterable of items for a slice.
 
         Raises:
-            TypeError: If the index is neither an integer nor a slice.
+            TypeError: If the index is neither an integer, an object with ``__index__``
+                nor a slice.
             IndexError: If an int index is out of range; nothing is converted, linked
                 or recorded.
             ValueError: If an extended slice is assigned a sequence of the wrong size.
@@ -196,8 +204,7 @@ class TrackedList(TrackBase, list):
             self._tracking_set_slice(ctx, index, item)
             return
 
-        if not isinstance(index, int):
-            raise TypeError(f"Tracked list index must be an int or slice, not {type(index)}")
+        index = _normalize_index(index)
 
         try:
             old_item = self[index]
@@ -265,7 +272,8 @@ class TrackedList(TrackBase, list):
             index: The index or slice to delete.
 
         Raises:
-            TypeError: If the index is neither an integer nor a slice.
+            TypeError: If the index is neither an integer, an object with ``__index__``
+                nor a slice.
 
         Example:
             >>> tracked_list = TrackedList([1, 2, 3])
@@ -285,10 +293,12 @@ class TrackedList(TrackBase, list):
             ctx["location"] = repr(index)
             return
 
-        if not isinstance(index, int):
-            raise TypeError(f"Tracked list index must be an int or slice, not {type(index)}")
+        index = _normalize_index(index)
 
-        old_item = self[index]
+        try:
+            old_item = self[index]
+        except IndexError:
+            raise IndexError("list assignment index out of range") from None
         if index < 0:
             index += len(self)
         super().__delitem__(index)
@@ -441,6 +451,7 @@ class TrackedList(TrackBase, list):
 
         """
         ctx = _call_context(self)
+        index = int(operator.index(index))
         length = len(self)
         clamped = max(index + length, 0) if index < 0 else min(index, length)
         item = self._tracking_store_item(item, clamped)
@@ -516,6 +527,7 @@ class TrackedList(TrackBase, list):
 
         """
         ctx = _call_context(self)
+        index = int(operator.index(index))
         passed_index = index
         actual_index = index + len(self) if index < 0 else index
         item = super().pop(index)
