@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A stored or removed value whose `repr()` raises no longer leaves the container changed with no
+  change entry and no observer notification (#196). The entry records a placeholder such as
+  `<unrepresentable Handle: ValueError>`, and snapshots and the `init` entry do the same.
+
 ## [0.2.1] - 2026-12-16
 
 ### Fixed

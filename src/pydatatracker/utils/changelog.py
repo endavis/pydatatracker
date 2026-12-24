@@ -46,8 +46,8 @@ from random import getrandbits
 from typing import Any
 
 # 3rd Party
-
 # Project
+from .safe_repr import safe_repr
 
 # Globals
 _IGNORE_IN_STACK: list[str] = []
@@ -164,7 +164,7 @@ class ChangeLogEntry:
             if item == "location":
                 continue
             if not isinstance(self.extra[item], str):
-                self.extra[item] = repr(self.extra[item])
+                self.extra[item] = safe_repr(self.extra[item])
 
     def find_relevant_actor(self) -> str:
         """Walk the stack to find the first non-tracking frame."""

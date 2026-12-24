@@ -57,6 +57,7 @@ from typing import Any, ClassVar, Literal
 # 3rd Party
 # Project
 from ..utils.changelog import ChangeLogEntry, _new_id
+from ..utils.safe_repr import safe_repr
 from .actor import current_actor
 
 logger = logging.getLogger(__name__)
@@ -255,7 +256,7 @@ def _run_tracked(self: Any, method: Callable[..., Any], args: Any, kwargs: Any) 
         "TrackedDict",
         "TrackedList",
     ]:
-        data_pre_change = repr(self)
+        data_pre_change = safe_repr(self)
 
     self._tracking_context = {}
 
@@ -289,7 +290,7 @@ def _run_tracked(self: Any, method: Callable[..., Any], args: Any, kwargs: Any) 
             "TrackedList",
         ]:
             self._tracking_context["data_pre_change"] = data_pre_change
-            self._tracking_context["data_post_change"] = repr(self)
+            self._tracking_context["data_post_change"] = safe_repr(self)
         self._tracking_context["method"] = method.__name__
         self._tracking_create_change_locked(**self._tracking_context)
 
@@ -510,7 +511,7 @@ class TrackBase:
         self._tracking_max_changes = max_changes
         self._tracking_reset_runtime_state()
         if self._tracking_record_init:
-            self.tracking_create_change(action="init", init_data=f"{self}")
+            self.tracking_create_change(action="init", init_data=safe_repr(self))
         self._tracking_convert_all_values()
         # Link after construction so the parent never sees this child's own
         # construction entries.
@@ -1065,7 +1066,7 @@ class TrackBase:
         for location, child in state["children"]:
             self._tracking_link_child(location, child)
         if self._tracking_record_init:
-            self.tracking_create_change(action="init", init_data=f"{self}")
+            self.tracking_create_change(action="init", init_data=safe_repr(self))
 
     def __reduce_ex__(self, _protocol: Any) -> tuple[Any, ...]:
         """Pickle through ``_tracking_rebuild`` and ``__setstate__``, never replaying items.
