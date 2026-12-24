@@ -32,6 +32,23 @@ change = payload.last_change()
 print(change.extra["data_pre_change"], change.stack)
 ```
 
+With no explicit actor, the actor is the first frame outside the package (and outside the ignore
+list below), and `stack` holds up to 25 frames outside the package, so the library's own frames
+neither appear nor use up the budget. A caller's file is recognised by its path, not by its name:
+a file that merely has `pydatatracker` in its path is a caller. If every frame is inside the
+package, the unfiltered frames are recorded instead.
+
+### Hide your own wrappers from the actor
+If your code reaches the tracked object through a helper or wrapper, that helper is recorded as the
+actor. List its file name so the next frame up is used instead. Entries are plain substrings of the
+frame's file name (not regular expressions) and apply to the actor only.
+
+```python
+from pydatatracker import add_to_ignore_in_stack
+
+add_to_ignore_in_stack(["my_wrapper.py"])
+```
+
 ## Observer references
 Observers are held by strong reference by default. Pass `weak=True` to
 `tracking_add_observer` to hold a bound method (`WeakMethod`), a builtin bound method such as

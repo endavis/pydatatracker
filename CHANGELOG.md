@@ -29,6 +29,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- With `tracking_capture_stack=True` and no explicit actor, the actor is now the first frame
+  outside the package instead of a line inside `changelog.py`, and the recorded stack skips the
+  package's own frames, so its 25-frame limit counts caller frames only (#219).
+  `add_to_ignore_in_stack` is now documented in the debugging guide.
 - A stored or removed value whose `repr()` raises no longer leaves the container changed with no
   change entry and no observer notification (#196). The entry records a placeholder such as
   `<unrepresentable Handle: ValueError>`, and snapshots and the `init` entry do the same.
