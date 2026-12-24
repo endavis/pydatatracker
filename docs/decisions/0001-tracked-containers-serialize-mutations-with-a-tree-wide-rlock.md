@@ -12,22 +12,22 @@ tags:
 
 ## Status
 
-Accepted. Amended 2026-11-05 by [ADR-0003](0003-linking-a-tracked-container-merges-tree-locks.md) (#67): linking a tracked container into another tree merges the two trees onto one lock. Amended by #212: the per-call context is local to the call.
+Accepted. Amended 2026-11-05 by [ADR-0003](0003-linking-a-tracked-container-merges-tree-locks.md) (#67): linking a tracked container into another tree merges the two trees onto one lock. Amended by #212: the per-call context is local to the call. Amended by #225: the lock is held by a shared group that merges with one pointer, and unlinking never gives a container a new lock.
 
 ## Decision
 
-1. Each tree of tracked containers shares one `threading.RLock`, stored in `_tracking_tree_lock` on every node.
-2. A root creates its own lock. A child adopts its parent's lock when it is linked, and so does every descendant. An unlinked child gets a fresh lock of its own.
+1. Each tree of tracked containers shares one lock group, which holds one `threading.RLock`. Every node points at a group, and `_tracking_tree_lock` returns the root group of the node's tree.
+2. A root creates its own group. Linking a child merges its group with its parent's with one pointer, so every descendant shares the lock without being visited. Unlinking never changes groups: a removed child keeps sharing its former tree's lock (`copy()` gives an independent one).
 3. Every mutation entry point holds the lock for the whole call: the lock check, the mutation, building the change entry, forwarding it to parents and notifying observers.
 4. Reads and iteration are not locked.
-5. `copy`, `deepcopy` and `pickle` drop the lock and give the copy a fresh one.
+5. `copy`, `deepcopy` and `pickle` drop the group and give the copy a fresh one.
 
 ## Rationale
 
 Three options were considered.
 
 - **Per-instance locks.** Rejected: child-to-parent forwarding and parent-to-child `lock()` take locks in opposite orders, which risks deadlock.
-- **A shared `_tracking_context` instance attribute.** Rejected after the fact (#212). The lock does not cover every call: an observer that unlinks the object being changed gives it a fresh lock, so another thread can enter the unfinished call and reset the shared attribute, and a nested call on the same object resets it too. The attribute is gone: each tracked call creates its own context and pushes it on a per-thread stack, popped when the call ends, even on an exception. The method body fetches its own context once, as its first statement, so nested calls, observers that mutate the same object and other threads cannot reset it. The method signatures are unchanged, so overrides that call `super()` are unaffected.
+- **A shared `_tracking_context` instance attribute.** Rejected after the fact (#212). The lock does not cover every call: (behavior before #225) an observer that unlinks the object being changed gave it a fresh lock, so another thread can enter the unfinished call and reset the shared attribute, and a nested call on the same object resets it too. The attribute is gone: each tracked call creates its own context and pushes it on a per-thread stack, popped when the call ends, even on an exception. The method body fetches its own context once, as its first statement, so nested calls, observers that mutate the same object and other threads cannot reset it. The method signatures are unchanged, so overrides that call `super()` are unaffected.
 - **One lock per tree.** Chosen. Only one call holds the lock at a time in the normal case, and the lock order cannot invert because there is a single lock. Correctness of a call's context does not depend on the lock.
 
 ## Consequences
@@ -41,4 +41,4 @@ Three options were considered.
 
 - [Threading model](../usage/threading.md)
 
-Issues: #65, #212.
+Issues: #65, #212, #225.

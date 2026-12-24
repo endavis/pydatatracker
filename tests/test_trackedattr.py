@@ -469,7 +469,7 @@ def test_attr_already_tracked_dict_is_linked_and_overwrite_unlinks_it() -> None:
 
     assert holder.other == 5
     assert tracked._tracking_uuid not in holder._tracking_child_tracked_items
-    assert tracked._tracking_tree_lock is not holder._tracking_tree_lock
+    assert tracked._tracking_tree_lock is holder._tracking_tree_lock
     before = len(holder.tracking_changes())
     tracked["a"] = 3
     assert len(holder.tracking_changes()) == before
