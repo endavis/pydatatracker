@@ -33,6 +33,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   twice (#193).
 - `TrackedAttr` entries recorded during `lock()` now carry `locked=True`, because the object is
   flagged locked before its entries are written (#193).
+- Constructing, copying or unpickling a `TrackedAttr`, `TrackedDict` or `TrackedList` subclass
+  whose own `__repr__` or `__str__` reads an attribute assigned after `super().__init__()` no
+  longer raises with `tracking_record_init=True` (#195). The `init` entry's `init_data` now
+  comes from the overridable `_tracking_init_data()` hook: `dict.__repr__` / `list.__repr__`
+  for `TrackedDict` / `TrackedList` (equal to `str()` for plain containers), and the class
+  name for `TrackedAttr`.
 
 ## [0.2.1] - 2026-12-16
 

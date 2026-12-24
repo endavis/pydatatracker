@@ -498,7 +498,9 @@ class TrackBase:
             tracking_capture_stack: Record the call stack. ``None`` inherits from
                 ``tracking_parent``, else False.
             tracking_record_init: Whether the ``init`` change entry (with the full
-                ``init_data`` repr) is recorded. ``None`` inherits from
+                ``init_data``) is recorded. ``init_data`` comes from
+                ``_tracking_init_data`` and never calls the instance's own
+                ``__repr__`` or ``__str__``. ``None`` inherits from
                 ``tracking_parent``, else the class default
                 ``_tracking_record_init`` (True).
             tracking_max_changes: Caps the change history at that many entries
@@ -540,7 +542,7 @@ class TrackBase:
         self._tracking_max_changes = max_changes
         self._tracking_reset_runtime_state()
         if self._tracking_record_init:
-            self.tracking_create_change(action="init", init_data=safe_repr(self))
+            self.tracking_create_change(action="init", init_data=self._tracking_init_data())
         self._tracking_convert_all_values()
         # Link after construction so the parent never sees this child's own
         # construction entries.
@@ -1082,6 +1084,16 @@ class TrackBase:
                 ],
             }
 
+    def _tracking_init_data(self) -> str:
+        """Return the ``init_data`` text for the ``init`` entry.
+
+        Called during construction and ``__setstate__``, when a subclass's own
+        ``__repr__`` or ``__str__`` may read attributes not yet assigned, so the
+        default never calls them: it is the class name only. ``TrackedDict`` and
+        ``TrackedList`` override it with their base type's formatter. It never raises.
+        """
+        return type(self).__name__
+
     def __setstate__(self, state: dict[str, Any]) -> None:
         """Restore a state from ``__getstate__`` as an independent tracked object.
 
@@ -1095,7 +1107,7 @@ class TrackBase:
         for location, child in state["children"]:
             self._tracking_link_child(location, child)
         if self._tracking_record_init:
-            self.tracking_create_change(action="init", init_data=safe_repr(self))
+            self.tracking_create_change(action="init", init_data=self._tracking_init_data())
 
     def __reduce_ex__(self, _protocol: Any) -> tuple[Any, ...]:
         """Pickle through ``_tracking_rebuild`` and ``__setstate__``, never replaying items.

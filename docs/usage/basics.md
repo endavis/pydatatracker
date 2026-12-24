@@ -210,6 +210,12 @@ their parent. `tracking_add_attribute_to_monitor` still records `start monitorin
 dynamic attributes. You may call it before the attribute is set: the name is registered at
 once and the first assignment records `start monitoring`, the same log as setting first.
 
+The `init` entry's `init_data` extra never calls the instance's own `__repr__` or `__str__`,
+because a subclass's may read attributes assigned after `super().__init__()`. `TrackedDict` and
+`TrackedList` record `dict.__repr__(self)` / `list.__repr__(self)` (a `<unrepresentable ...>`
+placeholder if a stored value's `repr()` raises); `TrackedAttr` records the class name only.
+Override `_tracking_init_data(self) -> str` to change it; it must not raise.
+
 ### Constructor options
 
 `TrackedDict`, `TrackedList` and `TrackedAttr` take the same keyword-only options with the same
