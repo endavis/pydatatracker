@@ -66,6 +66,16 @@ class TrackedDict(TrackBase, dict):
     _tracking_kind: ClassVar[_TrackingKind] = "TrackedDict"
     _tracking_subscript_locations: ClassVar[bool] = True
 
+    def _tracking_init_data(self) -> str:
+        """Return ``dict.__repr__(self)``, never the subclass's own ``__repr__``.
+
+        A placeholder replaces the text when a stored value's ``repr()`` raises.
+        """
+        try:
+            return dict.__repr__(self)
+        except Exception as exc:
+            return f"<unrepresentable {type(self).__name__}: {type(exc).__name__}>"
+
     def __init__(
         self,
         *args: Any,
