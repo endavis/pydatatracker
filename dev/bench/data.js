@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798123193388,
+  "lastUpdate": 1798123449407,
   "repoUrl": "https://github.com/endavis/pydatatracker",
   "entries": {
     "Benchmark": [
@@ -10919,6 +10919,149 @@ window.BENCHMARK_DATA = {
             "unit": "iter/sec",
             "range": "stddev: 0.0000011949831901439674",
             "extra": "mean: 14.931221967538736 usec\nrounds: 70240"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "6662995+endavis@users.noreply.github.com",
+            "name": "Eric Davis",
+            "username": "endavis"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "09d4b4d50dd9be6a19787eb6bdedff89032f572a",
+          "message": "fix: keep per-call state local and ignore entries from unlinked children (merges PR #233, addresses #212)\n\n* fix: keep per-call tracking state local and ignore entries from unlinked children (addresses #212)\n\nThe per-call context lived in the instance attribute _tracking_context, so a\nnested call, or a call from another thread entering after an observer unlinked\nthe object, could reset it and produce an entry with no action, location or\nvalue. Each tracked call now creates its own context and track_changes passes\nit to the method body as the first argument after self; the public signatures\nare unchanged. _tracking_notify_observers drops an entry whose source is\nneither the object nor a current child, so a former parent records nothing for\na container it no longer holds. ADR-0001's rationale is amended.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1scZED5TUc83M26hEdd\n\n* fix: keep the per-call context off the method signatures (addresses #212)\n\nPassing the context as a parameter put a required first argument on every\nTrackedList and TrackedDict mutator in the source, which griffe and the API\npages read. The context now lives on a per-thread stack: the tracked call\npushes its own dict and pops it in a finally, and the body fetches it once as\nits first statement. The written signatures are the public ones again.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01NXu1scZED5TUc83M26hEdd\n\n---------\n\nCo-authored-by: Claude Sonnet 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-24T14:43:02Z",
+          "tree_id": "411d5aa69c12a90e5690efa274454abf304e43db",
+          "url": "https://github.com/endavis/pydatatracker/commit/09d4b4d50dd9be6a19787eb6bdedff89032f572a"
+        },
+        "date": 1798123448937,
+        "tool": "pytest",
+        "benches": [
+          {
+            "name": "tests/benchmarks/test_bench_core.py::test_bench_trackeddict_default",
+            "value": 744.8053018707832,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00004039086925767503",
+            "extra": "mean: 1.3426327625330072 msec\nrounds: 758"
+          },
+          {
+            "name": "tests/benchmarks/test_bench_core.py::test_bench_trackeddict_snapshots",
+            "value": 193.30111554232974,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00024506700493266286",
+            "extra": "mean: 5.173275887179329 msec\nrounds: 195"
+          },
+          {
+            "name": "tests/benchmarks/test_bench_core.py::test_bench_trackeddict_actor",
+            "value": 743.3769663040234,
+            "unit": "iter/sec",
+            "range": "stddev: 0.00004458295124512092",
+            "extra": "mean: 1.3452125171053846 msec\nrounds: 760"
+          },
+          {
+            "name": "tests/benchmarks/test_bench_core.py::test_bench_trackedlist_append",
+            "value": 788.8383163866635,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000021578896460918803",
+            "extra": "mean: 1.2676869001249578 msec\nrounds: 801"
+          },
+          {
+            "name": "tests/benchmarks/test_bench_core.py::test_bench_trackedlist_append_capped",
+            "value": 779.0933004594343,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000032779220395966165",
+            "extra": "mean: 1.283543318124153 msec\nrounds: 789"
+          },
+          {
+            "name": "tests/benchmarks/test_bench_core.py::test_bench_trackedlist_append_with_history[100]",
+            "value": 135666.18881803085,
+            "unit": "iter/sec",
+            "range": "stddev: 4.297824215228443e-7",
+            "extra": "mean: 7.371033333451274 usec\nrounds: 30"
+          },
+          {
+            "name": "tests/benchmarks/test_bench_core.py::test_bench_trackedlist_append_with_history[1000]",
+            "value": 76364.0528973648,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0000023215967321799216",
+            "extra": "mean: 13.095166666232672 usec\nrounds: 30"
+          },
+          {
+            "name": "tests/benchmarks/test_bench_core.py::test_bench_trackedlist_append_with_history[10000]",
+            "value": 26903.078967516052,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0000090696547685886",
+            "extra": "mean: 37.17046666693591 usec\nrounds: 30"
+          },
+          {
+            "name": "tests/benchmarks/test_bench_core.py::test_bench_trackedlist_insert_front_no_children[1000]",
+            "value": 106810.21959191572,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0000029490029829930823",
+            "extra": "mean: 9.36240000086741 usec\nrounds: 30"
+          },
+          {
+            "name": "tests/benchmarks/test_bench_core.py::test_bench_trackedlist_insert_front_no_children[10000]",
+            "value": 48162.51960568578,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000004689816866513664",
+            "extra": "mean: 20.76303333353735 usec\nrounds: 30"
+          },
+          {
+            "name": "tests/benchmarks/test_bench_core.py::test_bench_trackedlist_insert_front_no_children[20000]",
+            "value": 31514.260202472287,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000005134377720059209",
+            "extra": "mean: 31.731666666937983 usec\nrounds: 30"
+          },
+          {
+            "name": "tests/benchmarks/test_bench_core.py::test_bench_trackedlist_pop_front_no_children[1000]",
+            "value": 104150.75474534566,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000003421685598178439",
+            "extra": "mean: 9.601466666708802 usec\nrounds: 30"
+          },
+          {
+            "name": "tests/benchmarks/test_bench_core.py::test_bench_trackedlist_pop_front_no_children[10000]",
+            "value": 56995.42896716141,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0000036427501263296494",
+            "extra": "mean: 17.545266666492882 usec\nrounds: 30"
+          },
+          {
+            "name": "tests/benchmarks/test_bench_core.py::test_bench_trackedlist_pop_front_no_children[20000]",
+            "value": 40138.07497812983,
+            "unit": "iter/sec",
+            "range": "stddev: 0.000005505523802447914",
+            "extra": "mean: 24.91399999987228 usec\nrounds: 30"
+          },
+          {
+            "name": "tests/benchmarks/test_bench_trackedattr.py::test_bench_trackedattr_create_monitored",
+            "value": 27387.872919015266,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0000024127449738553383",
+            "extra": "mean: 36.51251059025124 usec\nrounds: 28328"
+          },
+          {
+            "name": "tests/benchmarks/test_bench_trackedattr.py::test_bench_trackedattr_update",
+            "value": 123070.48554378908,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0000027532990804727795",
+            "extra": "mean: 8.125425000002906 usec\nrounds: 200"
+          },
+          {
+            "name": "tests/benchmarks/test_bench_trackedattr.py::test_bench_trackedattr_create_declared",
+            "value": 85904.74331367055,
+            "unit": "iter/sec",
+            "range": "stddev: 0.0000010845328836737604",
+            "extra": "mean: 11.640800745409642 usec\nrounds: 89880"
           }
         ]
       }
