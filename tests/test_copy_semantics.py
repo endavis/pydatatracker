@@ -2,6 +2,7 @@
 
 import copy
 import pickle
+import threading
 from collections.abc import Callable
 from typing import Any, ClassVar
 
@@ -358,3 +359,215 @@ def test_runtime_keys_are_reset_and_not_in_state(cls: type) -> None:
 def test_tracking_name_survives_copy(cls: type[TrackBase], duplicate: Callable[[Any], Any]) -> None:
     original = cls(tracking_name="named")
     assert duplicate(original).tracking_name == "named"
+
+
+# --- cycles through another container (#242) ---------------------------------
+
+
+class CycleFieldAttr(TrackedAttr):
+    """TrackedAttr whose fields are declared."""
+
+    _tracking_fields: ClassVar[tuple[str, ...]] = ("ref", "ref2", "n")
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.ref: Any = None
+        self.ref2: Any = None
+        self.n = 0
+
+
+class CycleMonitoredAttr(TrackedAttr):
+    """TrackedAttr whose names are added with ``tracking_add_attribute_to_monitor``."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.ref: Any = None
+        self.ref2: Any = None
+        self.n = 0
+        for name in ("ref", "ref2", "n"):
+            self.tracking_add_attribute_to_monitor(name)
+
+
+_KINDS: dict[str, Callable[[], Any]] = {
+    "dict": TrackedDict,
+    "list": TrackedList,
+    "attrf": CycleFieldAttr,
+    "attrm": CycleMonitoredAttr,
+}
+
+
+def _hold(parent: Any, child: Any, twice: bool) -> None:  # noqa: ANN401  # any node kind
+    """Store ``child`` in ``parent``, once or twice."""
+    if isinstance(parent, TrackedDict):
+        parent["k"] = child
+        if twice:
+            parent["k2"] = child
+    elif isinstance(parent, TrackedList):
+        parent.append(child)
+        if twice:
+            parent.append(child)
+    else:
+        parent.ref = child
+        if twice:
+            parent.ref2 = child
+
+
+def _ring(kinds: list[str], twice: bool = False) -> list[Any]:
+    """Build nodes where each holds the next and the last holds the first (unlinked)."""
+    nodes = [_KINDS[kind]() for kind in kinds]
+    for pos, node in enumerate(nodes):
+        _hold(node, nodes[(pos + 1) % len(nodes)], twice and pos == 0)
+    return nodes
+
+
+def _step(node: Any) -> Any:  # noqa: ANN401  # follows the first edge out of any node kind
+    if isinstance(node, TrackedDict):
+        return node["k"]
+    if isinstance(node, TrackedList):
+        return node[0]
+    return node.ref
+
+
+def _copy_ring(duplicate: Callable[[Any], Any], nodes: list[Any], start: int) -> list[Any]:
+    """Copy from ``nodes[start]`` and return the copies in the original's order."""
+    clone = duplicate(nodes[start])
+    copies: list[Any] = [None] * len(nodes)
+    node = clone
+    for offset in range(len(nodes)):
+        copies[(start + offset) % len(nodes)] = node
+        node = _step(node)
+    assert node is clone
+    return copies
+
+
+def _links(nodes: list[Any]) -> dict[tuple[int, int], int]:
+    """Return ``(parent, child) -> occurrences`` for every link between ``nodes``."""
+    found = {}
+    for i, parent in enumerate(nodes):
+        for j, child in enumerate(nodes):
+            entry = parent._tracking_child_tracked_items.get(child._tracking_uuid)
+            if entry is not None:
+                assert entry["item"] is child
+                found[(i, j)] = entry["count"]
+    return found
+
+
+def _lock_is_free(node: Any) -> bool:  # noqa: ANN401  # any node kind
+    """Return True if another thread can take the node's tree lock (nothing holds it)."""
+    taken: list[bool] = []
+
+    def probe() -> None:
+        got = node._tracking_tree_lock.acquire(timeout=1)
+        taken.append(got)
+        if got:
+            node._tracking_tree_lock.release()
+
+    worker = threading.Thread(target=probe)
+    worker.start()
+    worker.join()
+    return taken == [True]
+
+
+def _own_history(node: Any) -> list[str]:  # noqa: ANN401  # any node kind
+    """Return the actions a restored node holds: its own ``init`` entry, if it records one."""
+    return ["init"] if node._tracking_record_init else []
+
+
+def _change(node: Any) -> None:  # noqa: ANN401  # any node kind
+    if isinstance(node, TrackedDict):
+        node["extra"] = 1
+    elif isinstance(node, TrackedList):
+        node.append(1)
+    else:
+        node.n += 1
+
+
+def _drop_closing(node: Any) -> None:  # noqa: ANN401  # any node kind
+    """Remove every stored value from ``node``."""
+    if isinstance(node, TrackedDict | TrackedList):
+        node.clear()
+    else:
+        node.ref = None
+
+
+RINGS = {
+    "dict-list": ["dict", "list"],
+    "dict-dict": ["dict", "dict"],
+    "list-list": ["list", "list"],
+    "attr-field": ["attrf", "list"],
+    "attr-monitored": ["attrm", "list"],
+    "list-attr": ["list", "attrm"],
+    "three-dict-list-dict": ["dict", "list", "dict"],
+    "three-mixed": ["list", "dict", "attrf"],
+    "three-attr-monitored": ["attrm", "dict", "list"],
+}
+CASES = [
+    pytest.param(kinds, twice, start, id=f"{name}{'-twice' if twice else ''}-from{start}")
+    for name, kinds in RINGS.items()
+    for twice in (False, True)
+    for start in range(len(kinds))
+]
+
+
+@pytest.mark.parametrize("duplicate", DEEP, ids=["deepcopy", "pickle"])
+@pytest.mark.parametrize(("kinds", "twice", "start"), CASES)
+def test_cycle_copies_with_the_same_links(
+    duplicate: Callable[[Any], Any], kinds: list[str], twice: bool, start: int
+) -> None:
+    nodes = _ring(kinds, twice)
+    copies = _copy_ring(duplicate, nodes, start)
+    for original, clone in zip(nodes, copies, strict=True):
+        assert clone is not original
+        assert type(clone) is type(original)
+    assert _links(copies) == _links(nodes)
+    assert _links(copies)
+    for clone in copies:
+        assert clone._tracking_unlinked_counts.keys() <= {id(node) for node in copies}
+        assert _actions(clone) == _own_history(clone)
+        assert "_tracking_waiting_parents" not in clone.__dict__
+        assert "_tracking_waiting_parents" not in clone.__getstate__()["attributes"]
+    assert len({id(node._tracking_tree_lock) for node in copies}) == 1
+
+
+@pytest.mark.parametrize("duplicate", DEEP, ids=["deepcopy", "pickle"])
+@pytest.mark.parametrize(("kinds", "twice", "start"), CASES)
+def test_cycle_copy_forwards_child_changes_and_is_independent(
+    duplicate: Callable[[Any], Any], kinds: list[str], twice: bool, start: int
+) -> None:
+    nodes = _ring(kinds, twice)
+    copies = _copy_ring(duplicate, nodes, start)
+    lengths = [len(node.tracking_changes()) for node in nodes]
+    for parent_idx, child_idx in _links(copies):
+        parent, child = copies[parent_idx], copies[child_idx]
+        before = len(parent.tracking_changes())
+        _change(child)
+        assert len(parent.tracking_changes()) > before
+    assert [len(node.tracking_changes()) for node in nodes] == lengths
+    assert nodes[0]._tracking_tree_lock is not copies[0]._tracking_tree_lock
+    assert _lock_is_free(copies[0])
+
+
+@pytest.mark.parametrize("duplicate", DEEP, ids=["deepcopy", "pickle"])
+@pytest.mark.parametrize(("kinds", "twice", "start"), CASES)
+def test_cycle_copy_leaves_no_count_after_removing_the_closing_value(
+    duplicate: Callable[[Any], Any], kinds: list[str], twice: bool, start: int
+) -> None:
+    copies = _copy_ring(duplicate, _ring(kinds, twice), start)
+    _drop_closing(copies[-1])
+    for clone in copies:
+        assert clone._tracking_unlinked_counts == {}
+
+
+@pytest.mark.parametrize("duplicate", DEEP, ids=["deepcopy", "pickle"])
+@pytest.mark.parametrize("start", [0, 1, 2])
+def test_locked_cycle_copies_as_locked(duplicate: Callable[[Any], Any], start: int) -> None:
+    nodes = _ring(["dict", "list", "attrf"])
+    nodes[0].lock()
+    copies = _copy_ring(duplicate, nodes, start)
+    assert all(node._tracking_locked for node in nodes)
+    assert [node._tracking_locked for node in copies] == [node._tracking_locked for node in nodes]
+    assert _links(copies) == _links(nodes)
+    for clone in copies:
+        assert _actions(clone) == _own_history(clone)
+        with pytest.raises(RuntimeError):
+            _change(clone)
