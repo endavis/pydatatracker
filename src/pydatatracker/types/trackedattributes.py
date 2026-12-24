@@ -401,6 +401,7 @@ class TrackedAttr(TrackBase):
             method=method,
             location=f"{attribute_name}",
             value=new_value,
+            old_value=original_value,
             attribute_locked=self._tracking_is_locked_attribute(attribute_name),
             data_pre_change=original_value,
             data_post_change=getattr(self, attribute_name),

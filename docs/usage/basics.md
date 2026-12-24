@@ -70,8 +70,9 @@ but no observer is called for it or for the entries still waiting; the outermost
 call works. Both constants are in `pydatatracker.types._trackbase`.
 
 In-place operators (`list += x`, `list *= n`, `dict |= x`) and slice assignment or
-deletion on a `TrackedList` are tracked and respect `lock()`. A slice change is one
-`update` entry whose location is `repr(slice)`, for example `slice(0, 2, None)`.
+deletion on a `TrackedList` are tracked and respect `lock()`. A slice change is one entry
+(`update` for an assignment, `remove` for a deletion) whose location is `repr(slice)`, for example
+`slice(0, 2, None)`.
 
 A `TrackedAttr` locked with `lock()` raises `RuntimeError` on assignment to any
 monitored attribute, including one added to monitoring after the lock, and stores and
@@ -164,16 +165,16 @@ print([entry.extra["location"] for entry in changes])
 
 ### Sort and reverse entries
 
-`TrackedList.sort` and `TrackedList.reverse` record one `update` entry for a real reorder. Its
-`value` is the permutation: the old indexes in their new order, so
-`new = [old[i] for i in value]`. Its `location` lists every index, comma-joined. A sort or reverse
-that leaves the order unchanged records nothing.
+`TrackedList.sort` and `TrackedList.reverse` record one `reorder` entry for a real reorder. Its
+`value` is the permutation as text: the old indexes in their new order, so
+`new = [old[i] for i in ast.literal_eval(value)]`. Its `location` lists every index, comma-joined.
+A sort or reverse that leaves the order unchanged records nothing.
 
 ```python
 tracked = TrackedList(["c", "a", "b"])
 tracked.sort()
 entry = tracked.last_change()
-# entry.extra["value"] == [1, 2, 0]; entry.extra["location"] == "0,1,2"
+# entry.action == "reorder"; entry.extra["value"] == "[1, 2, 0]"; entry.extra["location"] == "0,1,2"
 ```
 
 Equal items keep their relative order, as in `list.sort`.

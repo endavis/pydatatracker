@@ -55,7 +55,7 @@ from typing import Any, ClassVar, Literal
 
 # 3rd Party
 # Project
-from ..utils.changelog import ChangeLogEntry, _new_id, _snapshot
+from ..utils.changelog import ChangeLogEntry, Rendered, _new_id, _snapshot
 from ..utils.safe_repr import safe_repr
 from .actor import current_actor
 
@@ -908,7 +908,7 @@ def _run_tracked(self: Any, method: Callable[..., Any], args: Any, kwargs: Any) 
             "TrackedDict",
             "TrackedList",
         ]
-        data_pre_change = safe_repr(self) if snapshots else None
+        data_pre_change = Rendered(safe_repr(self)) if snapshots else None
 
         # This call's own context: the body fills it, nothing else can reach it.
         ctx: TrackingContext = {}
@@ -934,7 +934,7 @@ def _run_tracked(self: Any, method: Callable[..., Any], args: Any, kwargs: Any) 
         if "action" in ctx and not unchanged:
             if snapshots:
                 ctx["data_pre_change"] = data_pre_change
-                ctx["data_post_change"] = safe_repr(self)
+                ctx["data_post_change"] = Rendered(safe_repr(self))
             ctx.setdefault("method", method.__name__)
             if ctx["method"] is None:
                 del ctx["method"]
@@ -1184,7 +1184,9 @@ class TrackBase:
         self._tracking_max_changes = max_changes
         self._tracking_reset_runtime_state()
         if self._tracking_record_init:
-            self.tracking_create_change(action="init", init_data=self._tracking_init_data())
+            self.tracking_create_change(
+                action="init", init_data=Rendered(self._tracking_init_data())
+            )
         self._tracking_convert_all_values()
         # Link after construction so the parent never sees this child's own
         # construction entries.
@@ -1962,7 +1964,9 @@ class TrackBase:
                 child.__dict__.setdefault(_WAITING_KEY, []).append((self, location))
         self._tracking_count_held()
         if self._tracking_record_init:
-            self.tracking_create_change(action="init", init_data=self._tracking_init_data())
+            self.tracking_create_change(
+                action="init", init_data=Rendered(self._tracking_init_data())
+            )
         for parent, location in waiting:
             parent._tracking_link_child(location, self)
 

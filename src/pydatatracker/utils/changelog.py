@@ -69,6 +69,34 @@ MAX_RENDERED_LENGTH: int | None = 100_000
 TRUNCATION_MARKER = "...<truncated {n} more characters>"
 
 
+class Rendered(str):
+    """Text that is already rendered with ``repr``; an entry keeps it as it is.
+
+    Pass it as a data field (``value``, ``data_pre_change`` and so on) so the entry does not
+    render the text a second time. The entry stores it as a plain ``str``.
+    """
+
+    __slots__ = ()
+
+
+#: Entry fields that hold data. Each is stored as the ``repr`` of what was passed (a
+#: ``Rendered`` text is kept as it is), so a string keeps its quotes and a value reads back with
+#: ``ast.literal_eval``. Every other field is a name or a flag and keeps a string as it is.
+DATA_FIELDS: frozenset[str] = frozenset(
+    {
+        "value",
+        "old_value",
+        "data_pre_change",
+        "data_post_change",
+        "init_data",
+        "removed_items",
+        "default",
+        "return_value",
+    }
+)
+_FORMAT_PIECE_WIDTH = 80
+
+
 def _snapshot(history: Iterable[Any]) -> list[Any]:
     """Copy a change history that another thread may be appending to.
 
@@ -147,6 +175,14 @@ def _new_id() -> str:
     """
     # Ids are opaque labels for dedup, equality and filenames, never secrets (#68).
     return f"{getrandbits(128):032x}"  # nosec B311  # opaque dedup id, not a secret
+
+
+def _location_text(location: Any) -> str:
+    """Return ``str(location)``, or the ``safe_repr`` placeholder when ``str`` raises."""
+    try:
+        return str(location)
+    except Exception:
+        return safe_repr(location)
 
 
 def _next_timestamp() -> datetime.datetime:
@@ -270,7 +306,9 @@ class ChangeLogEntry:
         limit = MAX_RENDERED_LENGTH
         for item in self.extra:
             content = self.extra[item]
-            if isinstance(content, str):
+            if item in DATA_FIELDS:
+                content = str(content) if isinstance(content, Rendered) else safe_repr(content)
+            elif isinstance(content, str):
                 if limit is None or len(content) <= limit:
                     continue
             elif item == "location":
@@ -414,14 +452,20 @@ class ChangeLogEntry:
         """
         extra = self.extra.copy()
         extra["type"] = new_type
-        new_log = ChangeLogEntry(new_item_uuid, capture_stack=False, path=self.path, **extra)
-        # The values are rendered and bounded already: keep them, do not cut a cut text again.
+        # Built without ``__init__``: the values are rendered and bounded already, so they
+        # are neither rendered nor cut a second time.
+        new_log = ChangeLogEntry.__new__(ChangeLogEntry)
+        new_log.uuid = _new_id()
+        new_log.tracked_item_uuid = new_item_uuid
         new_log.extra = extra
-        new_log.truncated = self.truncated
+        new_log.path = self.path
+        new_log.header_column_width = self.header_column_width
         new_log.created_time = self.created_time
-        new_log.stack = list(self.stack)
         new_log.actor = self.actor
+        new_log.stack = list(self.stack)
         new_log.tree = list(self.tree)
+        if self.truncated:
+            new_log.truncated = True
         return new_log
 
     def format_detailed(self, show_stack: bool = False, data_lines_to_show: int = 10) -> list[str]:
@@ -449,6 +493,7 @@ class ChangeLogEntry:
             "passed_index",
             "locked",
             "value",
+            "old_value",
             "data_pre_change",
             "data_post_change",
             "removed_items",
@@ -533,12 +578,21 @@ class ChangeLogEntry:
             A list of formatted strings representing the data.
 
         """
+        header = fix_header(name)
+        if name in DATA_FIELDS:
+            if name not in self.extra:
+                return []
+            return self._format_data_field(header, self.extra[name], data_lines_to_show)
+        if name == "location":
+            if name not in self.extra:
+                return []
+            return [f"{header:<{self.header_column_width}} : {_location_text(self.extra[name])}"]
+
         data = getattr(self, name, self.extra.get(name, _MISSING))
 
         if data is _MISSING:
             return []
 
-        header = fix_header(name)
         try:
             testdata = ast.literal_eval(data)
         except (ValueError, SyntaxError, TypeError, MemoryError, RecursionError):
@@ -552,12 +606,33 @@ class ChangeLogEntry:
         if len(testdata_string) == 1:
             return [f"{header:<{self.header_column_width}} : {testdata}"]
 
-        tmsg = [f"{header:<{self.header_column_width}} : {testdata_string[0]}"]
+        return self._format_lines(header, testdata_string, data_lines_to_show)
+
+    def _format_data_field(self, header: str, text: Any, data_lines_to_show: int) -> list[str]:
+        """Format a data field: parsed and pretty-printed, or its raw text when it does not parse.
+
+        A string value keeps its quotes, and ``None`` and ``""`` are shown. A text that does not
+        parse (a cut one) is shown as it is, split into lines of at most 80 characters.
+        """
+        if not isinstance(text, str):
+            text = safe_repr(text)
+        try:
+            lines = pprint.pformat(ast.literal_eval(text), width=_FORMAT_PIECE_WIDTH).splitlines()
+        except (ValueError, SyntaxError, TypeError, MemoryError, RecursionError):
+            lines = [
+                line[start : start + _FORMAT_PIECE_WIDTH]
+                for line in text.splitlines()
+                for start in range(0, max(len(line), 1), _FORMAT_PIECE_WIDTH)
+            ]
+        return self._format_lines(header, lines or [""], data_lines_to_show)
+
+    def _format_lines(self, header: str, lines: list[str], data_lines_to_show: int) -> list[str]:
+        """Lay out ``lines`` under ``header``, showing at most ``data_lines_to_show`` of them."""
+        tmsg = [f"{header:<{self.header_column_width}} : {lines[0]}"]
         tmsg.extend(
-            f"{'':<{self.header_column_width}} : {line}"
-            for line in testdata_string[1:data_lines_to_show]
+            f"{'':<{self.header_column_width}} : {line}" for line in lines[1:data_lines_to_show]
         )
-        if len(testdata_string) > data_lines_to_show:
+        if len(lines) > data_lines_to_show:
             tmsg.append(f"{'':<{self.header_column_width}} : ...")
         return tmsg
 
