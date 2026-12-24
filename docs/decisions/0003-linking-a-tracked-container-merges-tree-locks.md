@@ -21,7 +21,7 @@ Accepted
 3. A child is locked while any parent locks it. `unlock()` on a parent leaves a child locked while another parent still locks it. Enforced in the public `unlock()` too: calling it on a child (or on a `TrackedAttr` without an attribute name) while any parent locks it raises `RuntimeError` and changes nothing. Unlock the parent instead (#194). `TrackedAttr.unlock(name)` is not refused: it clears that attribute's own lock only.
 4. A value that would close a cycle (the container itself, or anything holding it below) is stored but not linked.
 5. Linking merges the thread locks of the two trees: every node of the connected component ends up on one `RLock`. A lock is only reassigned by a thread that holds both the old and the new lock, and every acquisition re-reads the node's lock after acquiring and retries if it moved.
-6. The storing mutators merge before they take their own lock, locking the distinct locks in `id()` order. A store that merging could not see ahead of time (generators, hook-made values) merges inside the mutation, keeping the lock this thread already holds. A thread that already owns both trees' locks gets `RuntimeError` and nothing is linked.
+6. The storing mutators merge before they take their own lock, locking the distinct locks in `id()` order. Before that, a generator, set, `deque`, dict view or mapping-like argument of `update`, `|=`, `extend`, `+=` or slice assignment is read once into a list or dict (a locked container is checked first and reads nothing), so every value the call links is visible, including the second item of each `(key, value)` pair. Only a store made by a `_tracking_convert_item` hook cannot be seen ahead of time; it merges inside the mutation, keeping the lock this thread already holds. A thread that already owns both trees' locks gets `RuntimeError` and nothing is linked.
 7. Unlinking a child from its last parent gives the connected part a fresh lock, unless it stays connected to the old parent through a shared descendant. The former parents are not split back.
 
 This amends [ADR-0001](0001-tracked-containers-serialize-mutations-with-a-tree-wide-rlock.md): one lock per tree still holds, and a tree can now grow by merging.
@@ -38,7 +38,7 @@ This amends [ADR-0001](0001-tracked-containers-serialize-mutations-with-a-tree-w
 
 - Breaking change: pre-built children now forward changes, inherit lock state and merge thread locks. Store `x.copy()` or a plain value for the old behavior.
 - Merged trees serialise against each other for good.
-- A cross-link made through a path the pre-merge cannot see, from two threads at once, can still deadlock. This is the same class of risk as an observer mutating another tree.
+- A cross-link of a value made by a conversion hook, from two threads at once, can still deadlock. This is the same class of risk as an observer mutating another tree.
 - `RLock._is_owned()` is private CPython API; a test pins that it exists.
 - A copied or unpickled object has no parent of its own; children inside a copied tree are relinked to the copy ([ADR-0002](0002-copies-of-tracked-containers-are-independent-tracked-objects-with-fresh-history.md)).
 
@@ -47,4 +47,4 @@ This amends [ADR-0001](0001-tracked-containers-serialize-mutations-with-a-tree-w
 - [Storing an already-tracked container](../usage/basics.md#storing-an-already-tracked-container)
 - [Threading model](../usage/threading.md)
 
-Issues: #67, #65, #194.
+Issues: #67, #65, #194, #214.

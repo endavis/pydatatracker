@@ -149,26 +149,108 @@ class _TreeLockHold:
 _UNLOCKED_BODIES: dict[Callable[..., Any], Callable[..., Any]] = {}
 
 
-def merges_trees(method: Callable[..., Any]) -> Callable[..., Any]:
+def merges_trees(
+    method: Callable[..., Any] | None = None, *, pairs: bool = False
+) -> Callable[..., Any]:
     """Merge the tree locks of already-tracked arguments into the instance's before storing.
 
-    Place this outermost, above ``check_lock``. Merging before the instance's lock
-    is taken means no thread ever has to take two tree locks while holding one.
+    Place this outermost (or just below ``materialises_iterables``), above
+    ``check_lock``. Merging before the instance's lock is taken means no thread ever
+    has to take two tree locks while holding one. The one case left is a value made
+    by a ``_tracking_convert_item`` hook: it is merged inside the mutation, as
+    ``_tracking_acquire_for_link`` does.
 
     Args:
         method: The storing mutator to decorate.
+        pairs: Pass True for ``update``, whose list or tuple arguments hold
+            ``(key, value)`` pairs.
 
     Returns:
-        The wrapped method.
+        The wrapped method, or the decorator when called with ``pairs=``.
 
     """
 
-    @wraps(method)
-    def wrapper(self: Any, *args: Any, **kwargs: Any) -> Any:
-        self._tracking_premerge(args, kwargs)
-        return method(self, *args, **kwargs)
+    def decorator(func: Callable[..., Any]) -> Callable[..., Any]:
+        @wraps(func)
+        def wrapper(self: Any, *args: Any, **kwargs: Any) -> Any:
+            self._tracking_premerge(args, kwargs, pairs=pairs)
+            return func(self, *args, **kwargs)
 
-    return wrapper
+        return wrapper
+
+    return decorator if method is None else decorator(method)
+
+
+def _materialisation(arg: Any, mapping: bool) -> type[dict[Any, Any]] | type[list[Any]] | None:
+    """Return ``dict`` or ``list`` when ``arg`` must be read into one, else ``None``.
+
+    Lists, tuples, dicts, tracked containers, strings and non-iterables stay as they
+    are (a non-iterable then fails in the method with the builtin's error). Nothing
+    is read here.
+
+    Args:
+        arg: A positional argument the method will iterate.
+        mapping: True when an object with ``keys()`` is a mapping (``update``).
+
+    """
+    if arg.__class__ in _SCALAR_TYPES or isinstance(
+        arg, TrackBase | str | bytes | list | tuple | dict
+    ):
+        return None
+    if mapping and hasattr(arg, "keys"):
+        return dict
+    if hasattr(arg, "__iter__") or hasattr(arg, "__getitem__"):
+        return list
+    return None
+
+
+def materialises_iterables(
+    positions: Callable[..., Iterable[int]],
+    *,
+    mapping: bool = False,
+) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+    """Read the iterable arguments of a mutator once, before ``merges_trees`` scans them.
+
+    Place this above ``merges_trees``. A generator, set, deque, dict view or
+    mapping-like object becomes a list or dict, so the values the method will link are
+    visible before any tree lock is taken. Before reading anything a locked container
+    is checked under its tree lock: it raises ``RuntimeError`` and consumes nothing.
+    ``check_lock`` checks again once the lock is held. A call with nothing to read
+    takes no extra lock.
+
+    Args:
+        positions: Called with the call's positional arguments; returns the positions
+            the method iterates.
+        mapping: Pass True for ``update``.
+
+    Returns:
+        The decorator.
+
+    """
+
+    def decorator(method: Callable[..., Any]) -> Callable[..., Any]:
+        @wraps(method)
+        def wrapper(self: Any, *args: Any, **kwargs: Any) -> Any:
+            wanted = set(positions(*args))
+            kinds = {
+                index: kind
+                for index, arg in enumerate(args)
+                if index in wanted and (kind := _materialisation(arg, mapping)) is not None
+            }
+            if kinds and getattr(self, "_tracking_tree_lock", None) is not None:
+                with _TreeLockHold(self):
+                    if self._tracking_locked:
+                        raise RuntimeError(
+                            f"{self.__class__.__name__} is locked and cannot be modified."
+                        )
+                args = tuple(
+                    kinds[index](arg) if index in kinds else arg for index, arg in enumerate(args)
+                )
+            return method(self, *args, **kwargs)
+
+        return wrapper
+
+    return decorator
 
 
 def check_lock(method: Callable[..., Any]) -> Callable[..., Any]:
@@ -1003,18 +1085,25 @@ class TrackBase:
         """Return True if any live parent locks this item."""
         return any(parent._tracking_locks_child(self) for parent in self._tracking_live_parents())
 
-    def _tracking_premerge(self, args: tuple[Any, ...], kwargs: dict[str, Any]) -> None:
+    def _tracking_premerge(
+        self, args: tuple[Any, ...], kwargs: dict[str, Any], pairs: bool = False
+    ) -> None:
         """Merge the tree locks of already-tracked values in a call's arguments into this one.
 
         Looks at the arguments, the values of a mapping, the elements of a list or
-        tuple and, with ``tracking_auto_convert`` on, inside plain dicts and lists.
-        Never consumes an iterator; a store this misses is merged by
-        ``_tracking_acquire_for_link``. A merge for a value the hook later rejects
-        is kept, which only costs parallelism.
+        tuple, the items of a ``(key, value)`` pair (``pairs``) and, with
+        ``tracking_auto_convert`` on, inside plain dicts and lists. It never iterates
+        anything else: ``materialises_iterables`` has already turned iterators, sets,
+        deques, views and mapping-like objects into lists and dicts. What is left to
+        ``_tracking_acquire_for_link`` is a value made by a ``_tracking_convert_item``
+        hook. A merge for a value the hook later rejects is kept, which only costs
+        parallelism.
 
         Args:
             args: The positional arguments of the mutator.
             kwargs: Its keyword arguments.
+            pairs: A list or tuple argument holds ``(key, value)`` pairs, so each
+                pair is scanned too.
 
         """
         lock = getattr(self, "_tracking_tree_lock", None)
@@ -1025,6 +1114,10 @@ class TrackBase:
         for arg in args:
             if arg.__class__ not in _SCALAR_TYPES:
                 self._tracking_scan_foreign(arg, True, lock, foreign, seen)
+                if pairs and isinstance(arg, list | tuple):
+                    for pair in arg:
+                        if pair.__class__ not in _SCALAR_TYPES:
+                            self._tracking_scan_foreign(pair, True, lock, foreign, seen)
         for arg in kwargs.values():
             if arg.__class__ not in _SCALAR_TYPES:
                 self._tracking_scan_foreign(arg, True, lock, foreign, seen)
@@ -1061,9 +1154,15 @@ class TrackBase:
     ) -> None:
         """Collect trackable values under ``value`` whose tree lock is not ``lock``.
 
+        Only builtin containers are read: ``materialises_iterables`` has already
+        turned sets, deques, views, iterators and mapping-like arguments into lists
+        and dicts.
+
         Args:
-            value: An argument, or something found inside one.
-            top: True for a direct argument, whose containers are always scanned.
+            value: An argument, a pair of one, or something found inside one.
+            top: True for a direct argument or a pair, whose containers are always
+                scanned; below that, containers are scanned only with
+                ``tracking_auto_convert`` on.
             lock: The lock of the instance being mutated.
             foreign: Receives the values found.
             seen: Ids of the plain containers already scanned.
