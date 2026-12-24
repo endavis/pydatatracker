@@ -133,9 +133,6 @@ nav:
           - Statusline: development/ai/statusline.md
           - Token-Efficiency Add-Ons: development/ai/token-efficiency-add-ons.md
           - Per-Stack Rule Files: development/ai/rule-files.md
-  - Deployment:
-      - Development: deployment/development.md
-      - Production: deployment/production.md
   - Template:
       - Overview: template/index.md
       - Template Manager: template/manage.md
@@ -188,10 +185,6 @@ nav:
       - ADR-9035 The recorded template commit is the base of a three-way sync check: decisions/9035-the-recorded-template-commit-is-the-base-of-a-three-way-sync-check.md
   - Reference:
       - API Reference: reference/api.md
-  - Examples:
-      - Overview: examples/README.md
-      - Add a Feature: examples/add-a-feature.md
-      - API Development: examples/api.md
   - All Documents: TABLE_OF_CONTENTS.md
 
 extra:

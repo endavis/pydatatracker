@@ -9,30 +9,25 @@ Complete index of all documentation, organized by audience and as a full alphabe
 
 ### For Users
 <!-- BEGIN:audience=users -->
-- [API Development Guide](examples/api.md) - Building REST APIs with FastAPI - patterns, testing, and best practices
 - [API Reference](reference/api.md) - Complete API documentation for pydatatracker
 - [Debugging & Observability Cookbook](usage/debugging.md) - Recipes for actors, snapshots, stack capture and observers when debugging tracked data
-- [Development Deployment Guide](deployment/development.md) - Guide for setting up and running the application in development environments
 - [Doit Tasks Reference](development/doit-tasks-reference.md) - Complete reference for all doit automation tasks
-- [Examples](examples/README.md) - Example scripts demonstrating how to use the package
 - [GitHub Repository Settings](development/github-repository-settings.md) - Complete reference for all GitHub repository settings the template expects
 - [Installation Guide](getting-started/installation.md) - How to install and set up your project
 - [Keeping Up to Date](template/updates.md) - Stay in sync with improvements to the pyproject-template
 - [Migration Guide](template/migration.md) - Migrate existing Python projects to use this template
 - [New Project Setup](template/new-project.md) - Create a new Python project from this template
 - [Performance](usage/performance.md) - Measured overhead of TrackedDict, TrackedList and TrackedAttr against the standard library, and how to reproduce it
-- [Production Deployment Guide](deployment/production.md) - Comprehensive guide for deploying Python applications to production
 - [pydatatracker Documentation](index.md) - Welcome and overview of the project
 - [Template Management](template/manage.md) - Unified interface for creating projects, checking updates, and syncing
 - [Template Tools Reference](template/tools-reference.md) - Complete reference for all template tools in tools/pyproject_template/
 - [Threading](usage/threading.md) - How tracked containers behave under concurrent use, what the tree-wide lock guards, and what it does not
-- [Usage Guide](usage/basics.md) - Package usage and development workflows
+- [Usage Guide](usage/basics.md) - Using the tracked containers, observers and exporters
 - [Using This Template](template/index.md) - Overview of using pyproject-template for your Python projects
 <!-- END:audience=users -->
 
 ### For Contributors
 <!-- BEGIN:audience=contributors -->
-- [Add a Feature: End-to-End Walkthrough](examples/add-a-feature.md) - Step-by-step example of adding a module, CLI subcommand, tests, and docs to the project
 - [ADR-0001: Tracked containers serialize mutations with a tree-wide RLock](decisions/0001-tracked-containers-serialize-mutations-with-a-tree-wide-rlock.md) - Every tree of tracked containers shares one RLock held for the whole of each mutating call, so concurrent mutation of one tree is safe and reads stay unlocked
 - [ADR-0002: Copies of tracked containers are independent tracked objects with fresh history](decisions/0002-copies-of-tracked-containers-are-independent-tracked-objects-with-fresh-history.md) - Copy, deepcopy and pickle of a tracked container build an independent tracked object with a new uuid, fresh history, no observers and a fresh lock, and copy() is a read
 - [ADR-0003: Linking a tracked container merges tree locks](decisions/0003-linking-a-tracked-container-merges-tree-locks.md) - A tracked container stored into another is linked as a child with several parents allowed, and linking merges the two trees onto one lock
@@ -78,7 +73,6 @@ Complete index of all documentation, organized by audience and as a full alphabe
 - [AI Architectural Conventions](development/ai/architectural-conventions.md) - Imperative-form architectural rules AI agents must follow when generating code
 - [AI Command Blocking](development/ai/command-blocking.md) - Hooks that block dangerous commands from AI agents
 - [AI Enforcement Principles](development/ai/enforcement-principles.md) - How we enforce AI agent behavior in code and settings
-- [API Development Guide](examples/api.md) - Building REST APIs with FastAPI - patterns, testing, and best practices
 - [API Reference](reference/api.md) - Complete API documentation for pydatatracker
 - [Architecture Decision Records](decisions/README.md) - What an ADR is, the two numbering series, the ADR format, and how to create one with doit adr_create
 - [Architecture Notes](development/architecture.md) - How pydatatracker tracked containers, change logs and observers fit together
@@ -86,7 +80,6 @@ Complete index of all documentation, organized by audience and as a full alphabe
 - [Claude Code Statusline](development/ai/statusline.md) - Custom statusline showing git branch, Python version, and project info
 - [Cross-Agent Delegation Matrix](development/ai/cross-agent-delegation.md) - Commands that let any supported AI CLI hand a review task to any other; plan and implement are handled by the shared implement-issue skill instead
 - [Dependabot Auto-merge](development/dependabot-automerge.md) - How the dependabot auto-merge workflow evaluates, enables, and skips PRs
-- [Development Deployment Guide](deployment/development.md) - Guide for setting up and running the application in development environments
 - [Doit Tasks Reference](development/doit-tasks-reference.md) - Complete reference for all doit automation tasks
 - [First 5 Minutes with an AI Agent](development/ai/first-5-minutes.md) - Narrative walkthrough of the AI agent workflow from issue to merge
 - [GitHub Repository Settings](development/github-repository-settings.md) - Complete reference for all GitHub repository settings the template expects
@@ -96,7 +89,6 @@ Complete index of all documentation, organized by audience and as a full alphabe
 - [Optional Extensions](development/extensions.md) - Additional tools and extensions for testing, security, and more
 - [Per-Stack Rule Files](development/ai/rule-files.md) - How to author, load and mirror the short self-check rule files in .claude/rules/
 - [Performance](usage/performance.md) - Measured overhead of TrackedDict, TrackedList and TrackedAttr against the standard library, and how to reproduce it
-- [Production Deployment Guide](deployment/production.md) - Comprehensive guide for deploying Python applications to production
 - [pydatatracker Documentation](index.md) - Welcome and overview of the project
 - [Python Project Coding Standards](development/coding-standards.md) - Guidelines for exceptions, typing, structure, testing, and documentation
 - [Release Automation & Security](development/release-and-automation.md) - Automated versioning, release management, and security tooling
@@ -130,7 +122,6 @@ Complete index of all documentation, organized by audience and as a full alphabe
 
 ## Complete Index
 <!-- BEGIN:all -->
-- [Add a Feature: End-to-End Walkthrough](examples/add-a-feature.md) - Step-by-step example of adding a module, CLI subcommand, tests, and docs to the project
 - [ADR-0001: Tracked containers serialize mutations with a tree-wide RLock](decisions/0001-tracked-containers-serialize-mutations-with-a-tree-wide-rlock.md) - Every tree of tracked containers shares one RLock held for the whole of each mutating call, so concurrent mutation of one tree is safe and reads stay unlocked
 - [ADR-0002: Copies of tracked containers are independent tracked objects with fresh history](decisions/0002-copies-of-tracked-containers-are-independent-tracked-objects-with-fresh-history.md) - Copy, deepcopy and pickle of a tracked container build an independent tracked object with a new uuid, fresh history, no observers and a fresh lock, and copy() is a read
 - [ADR-0003: Linking a tracked container merges tree locks](decisions/0003-linking-a-tracked-container-merges-tree-locks.md) - A tracked container stored into another is linked as a child with several parents allowed, and linking merges the two trees onto one lock
@@ -177,7 +168,6 @@ Complete index of all documentation, organized by audience and as a full alphabe
 - [AI Architectural Conventions](development/ai/architectural-conventions.md) - Imperative-form architectural rules AI agents must follow when generating code
 - [AI Command Blocking](development/ai/command-blocking.md) - Hooks that block dangerous commands from AI agents
 - [AI Enforcement Principles](development/ai/enforcement-principles.md) - How we enforce AI agent behavior in code and settings
-- [API Development Guide](examples/api.md) - Building REST APIs with FastAPI - patterns, testing, and best practices
 - [API Reference](reference/api.md) - Complete API documentation for pydatatracker
 - [Architecture Decision Records](decisions/README.md) - What an ADR is, the two numbering series, the ADR format, and how to create one with doit adr_create
 - [Architecture Notes](development/architecture.md) - How pydatatracker tracked containers, change logs and observers fit together
@@ -187,9 +177,7 @@ Complete index of all documentation, organized by audience and as a full alphabe
 - [Cross-Agent Delegation Matrix](development/ai/cross-agent-delegation.md) - Commands that let any supported AI CLI hand a review task to any other; plan and implement are handled by the shared implement-issue skill instead
 - [Debugging & Observability Cookbook](usage/debugging.md) - Recipes for actors, snapshots, stack capture and observers when debugging tracked data
 - [Dependabot Auto-merge](development/dependabot-automerge.md) - How the dependabot auto-merge workflow evaluates, enables, and skips PRs
-- [Development Deployment Guide](deployment/development.md) - Guide for setting up and running the application in development environments
 - [Doit Tasks Reference](development/doit-tasks-reference.md) - Complete reference for all doit automation tasks
-- [Examples](examples/README.md) - Example scripts demonstrating how to use the package
 - [First 5 Minutes with an AI Agent](development/ai/first-5-minutes.md) - Narrative walkthrough of the AI agent workflow from issue to merge
 - [GitHub Repository Settings](development/github-repository-settings.md) - Complete reference for all GitHub repository settings the template expects
 - [install_tools Framework](development/install-tools-framework.md) - Reusable framework for installing developer tools from GitHub releases or other URLs into ~/.local/bin
@@ -201,7 +189,6 @@ Complete index of all documentation, organized by audience and as a full alphabe
 - [Optional Extensions](development/extensions.md) - Additional tools and extensions for testing, security, and more
 - [Per-Stack Rule Files](development/ai/rule-files.md) - How to author, load and mirror the short self-check rule files in .claude/rules/
 - [Performance](usage/performance.md) - Measured overhead of TrackedDict, TrackedList and TrackedAttr against the standard library, and how to reproduce it
-- [Production Deployment Guide](deployment/production.md) - Comprehensive guide for deploying Python applications to production
 - [pydatatracker Documentation](index.md) - Welcome and overview of the project
 - [Python Project Coding Standards](development/coding-standards.md) - Guidelines for exceptions, typing, structure, testing, and documentation
 - [Release Automation & Security](development/release-and-automation.md) - Automated versioning, release management, and security tooling
@@ -212,7 +199,7 @@ Complete index of all documentation, organized by audience and as a full alphabe
 - [Template Tools Reference](template/tools-reference.md) - Complete reference for all template tools in tools/pyproject_template/
 - [Threading](usage/threading.md) - How tracked containers behave under concurrent use, what the tree-wide lock guards, and what it does not
 - [Tooling Roles and Architectural Boundaries](development/tooling-roles.md) - What each tool is for, who uses it, and where runtime code ends and dev tooling begins
-- [Usage Guide](usage/basics.md) - Package usage and development workflows
+- [Usage Guide](usage/basics.md) - Using the tracked containers, observers and exporters
 - [Using This Template](template/index.md) - Overview of using pyproject-template for your Python projects
 <!-- END:all -->
 

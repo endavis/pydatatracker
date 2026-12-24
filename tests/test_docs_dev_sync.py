@@ -31,7 +31,6 @@ SECURITY_ONLY = re.compile(r"\buv sync\b[^;&|#'\"`\n]*--extra[ =]security")
 # (doc, fenced line) pairs whose reader runs the program rather than developing it.
 RUNTIME_SYNCS: dict[tuple[str, str], str] = {
     ("docs/development/extensions.md", "RUN uv sync --no-dev"): "a production Dockerfile",
-    ("docs/examples/api.md", "RUN uv sync --frozen --no-dev"): "a production Dockerfile",
     (
         "docs/development/doit-tasks-reference.md",
         "uv sync",

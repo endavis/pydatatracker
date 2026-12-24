@@ -73,50 +73,7 @@ Complete API documentation for pydatatracker, auto-generated from source code do
 
 ---
 
-## Extending the Package
-
-The package provides a starting point. To add your own functionality:
-
-### Adding a New Module
-
-1. Create a new file in `src/pydatatracker/`:
-   ```python
-   # src/pydatatracker/new_module.py
-   """New module description."""
-
-   def new_function(param: str) -> str:
-       """Process a parameter.
-
-       Args:
-           param: The input parameter.
-
-       Returns:
-           The processed result.
-
-       Examples:
-           >>> new_function("test")
-           'Processed: test'
-       """
-       return f"Processed: {param}"
-   ```
-
-2. Export it in `__init__.py`:
-   ```python
-   from .new_module import new_function
-
-   __all__ = ["__version__", "TrackedDict", "new_function"]
-   ```
-
-3. Add documentation to this file:
-   ```markdown
-   ## New Module
-
-   ::: pydatatracker.new_module
-   ```
-
-4. Add tests in `tests/`.
-
-### Docstring Format
+## Docstring Format
 
 This project uses **Google-style docstrings**. See the
 [Docstring Standards](../development/coding-standards.md#docstring-standards) for the full format.
