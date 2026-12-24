@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from pydatatracker import TrackedDict, TrackedList
+from pydatatracker.types._locks import _TreeLockHold
 from pydatatracker.types._state import _call_context, _calls
 from pydatatracker.types._trackbase import (
     check_lock,
@@ -179,6 +180,64 @@ def test_the_decorators_give_a_new_method_the_behavior_of_the_built_in_ones() ->
     with pytest.raises(RuntimeError, match=r"^Custom is locked and cannot be modified\.$"):
         items.add_all(unread)
     assert next(unread) == 1
+
+
+def _busy(node: Any) -> tuple[threading.Thread, threading.Event]:  # noqa: ANN401  # any container
+    """Hold the tree lock of ``node`` in another thread until the returned event is set."""
+    held, let_go = threading.Event(), threading.Event()
+
+    def hold() -> None:
+        with _TreeLockHold(node):
+            held.set()
+            let_go.wait(20.0)
+
+    thread = threading.Thread(target=hold, daemon=True)
+    thread.start()
+    assert held.wait(20.0)
+    return thread, let_go
+
+
+@pytest.mark.parametrize("pairs", [False, True])
+def test_a_method_waits_for_the_values_of_pairs_only_when_it_stores_them(pairs: bool) -> None:
+    decorate: Any = merges_trees(pairs=True) if pairs else merges_trees
+
+    class Custom(TrackedList[Any]):
+        @decorate
+        def take(self, items: list[tuple[str, Any]]) -> int:
+            return len(items)
+
+    child: TrackedDict[str, Any] = TrackedDict()
+    items = Custom()
+    results: list[int] = []
+    holder, let_go = _busy(child)
+    caller = threading.Thread(
+        target=lambda: results.append(items.take([("k", child)])), daemon=True
+    )
+    caller.start()
+    caller.join(0.3 if pairs else 3.0)
+    waited = caller.is_alive()
+    let_go.set()
+    holder.join(20.0)
+    caller.join(20.0)
+    assert waited is pairs
+    assert results == [1]
+
+
+@pytest.mark.parametrize("value", [{"x": 1}, [1]], ids=["dict", "list"])
+def test_a_hook_can_change_the_converted_child_under_the_key_it_goes_to(value: Any) -> None:  # noqa: ANN401  # either kind
+    class Marking(TrackedDict[str, Any]):
+        def tracking_convert_item(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # hook
+            child = super().tracking_convert_item(value, location)
+            child.clear()
+            return child
+
+    parent = Marking(tracking_auto_convert=True)
+    parent["key"] = value
+    entries = parent.tracking_changes()[1:]
+    assert [(entry.action, entry.path) for entry in entries] == [
+        ("remove", ("key",)),
+        ("add", ("key",)),
+    ]
 
 
 def test_a_method_body_run_outside_its_call_says_so() -> None:

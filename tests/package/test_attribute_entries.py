@@ -157,7 +157,7 @@ def test_a_value_also_put_in_behind_the_objects_back_is_counted_there_too() -> N
     assert obj._tracking_child_tracked_items[child._tracking_uuid]["count"] == 2
 
 
-def test_a_declared_field_is_converted_with_its_name() -> None:
+def test_a_field_is_converted_with_its_name() -> None:
     places: list[Any] = []
 
     class Recording(Fields):
@@ -168,7 +168,8 @@ def test_a_declared_field_is_converted_with_its_name() -> None:
     obj = Recording()
     obj.f = 1
     obj.g = 1
-    assert places == ["f", "g"]
+    obj.f = 2  # monitored by now
+    assert places == ["f", "g", "f"]
 
 
 def test_plain_values_are_never_counted_as_waiting() -> None:
