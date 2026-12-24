@@ -40,8 +40,10 @@ Classes:
 import ast
 import datetime
 import inspect
+import os
 import pprint
 import threading
+from pathlib import Path
 from random import getrandbits
 from typing import Any
 
@@ -51,6 +53,11 @@ from .safe_repr import safe_repr
 
 # Globals
 _IGNORE_IN_STACK: list[str] = []
+_STACK_LIMIT = 25
+# The package directory, resolved once, so frames inside it are told apart from a caller's own
+# file by path and not by a name match (works on Windows and for an installed package).
+_PACKAGE_PREFIX = os.path.normcase(str(Path(__file__).resolve().parent.parent)) + os.sep
+_PACKAGE_FRAME_CACHE: dict[str, bool] = {}
 _TIMESTAMP_LOCK = threading.Lock()
 _last_timestamp = datetime.datetime.min.replace(tzinfo=datetime.UTC)
 _ONE_MICROSECOND = datetime.timedelta(microseconds=1)
@@ -87,11 +94,21 @@ def _next_timestamp() -> datetime.datetime:
         return now
 
 
+def _is_package_file(filename: str) -> bool:
+    """Return True when ``filename`` is a source file of this package."""
+    cached = _PACKAGE_FRAME_CACHE.get(filename)
+    if cached is None:
+        cached = os.path.normcase(os.path.realpath(filename)).startswith(_PACKAGE_PREFIX)
+        _PACKAGE_FRAME_CACHE[filename] = cached
+    return cached
+
+
 def add_to_ignore_in_stack(tlist: list[str]) -> None:
     """Add entries to the list of items to ignore when processing stack traces.
 
     Extends the global _IGNORE_IN_STACK list with new entries that should be filtered
-    out when analyzing call stacks for change tracking purposes.
+    out when choosing the actor of a change. Frames inside this package are always
+    skipped, so only add frames of your own wrappers or helpers.
 
     Args:
         tlist: List of strings to add to the ignore list. Each string represents a
@@ -167,36 +184,47 @@ class ChangeLogEntry:
                 self.extra[item] = safe_repr(self.extra[item])
 
     def find_relevant_actor(self) -> str:
-        """Walk the stack to find the first non-tracking frame."""
+        """Return the first frame outside this package and the user's ignore list.
+
+        If every frame is inside the package, the first frame above this method is
+        returned instead.
+        """
         frame = inspect.currentframe()
         if not frame:
             return ""
-        # Skip frames inside ChangeLogEntry creation
         frame = frame.f_back
+        fallback = ""
         while frame:
             code = frame.f_code
             filename = code.co_filename
             if not any(ignore in filename for ignore in _IGNORE_IN_STACK):
-                return f'File "{filename}", line {frame.f_lineno}, in {code.co_name}'
+                described = f'File "{filename}", line {frame.f_lineno}, in {code.co_name}'
+                if not _is_package_file(filename):
+                    return described
+                fallback = fallback or described
             frame = frame.f_back
-        return ""
+        return fallback
 
     def get_stack(self) -> list[str]:
-        """Retrieve the current stack trace in a lightweight manner."""
+        """Retrieve up to 25 caller frames, skipping frames inside this package.
+
+        If every frame is inside the package, the unfiltered top frames are returned.
+        """
         stack: list[str] = []
+        fallback: list[str] = []
         frame = inspect.currentframe()
         if not frame:
             return stack
         frame = frame.f_back  # skip get_stack
-        depth = 0
-        while frame and depth < 25:
-            stack.append(
-                f'File "{frame.f_code.co_filename}", '
-                f"line {frame.f_lineno}, in {frame.f_code.co_name}"
-            )
+        while frame and len(stack) < _STACK_LIMIT:
+            code = frame.f_code
+            described = f'File "{code.co_filename}", line {frame.f_lineno}, in {code.co_name}'
+            if not _is_package_file(code.co_filename):
+                stack.append(described)
+            elif len(fallback) < _STACK_LIMIT:
+                fallback.append(described)
             frame = frame.f_back
-            depth += 1
-        return stack
+        return stack or fallback
 
     def __repr__(self) -> str:
         """Return a string representation of the ChangeLogEntry.

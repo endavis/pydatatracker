@@ -1,12 +1,15 @@
 """Behavior tests for ChangeLogEntry formatting and helpers (issue #169)."""
 
 import datetime
+import os
 import re
 import types
+from pathlib import Path
+from typing import Any
 
 import pytest
 
-from pydatatracker import ChangeLogEntry
+from pydatatracker import ChangeLogEntry, TrackedDict
 from pydatatracker.utils import changelog
 from pydatatracker.utils.changelog import fix_header
 
@@ -226,3 +229,61 @@ def test_format_detailed_stack_truncation() -> None:
     lines = entry.format_detailed(show_stack=True)
     idx = lines.index("Stack             :")
     assert lines[idx + 1 :] == [f"                  frame-{i:02d}" for i in range(5, 45)]
+
+
+# --- caller-based actor and stack ---
+
+
+def _mutate_from_named_function() -> ChangeLogEntry:
+    d = TrackedDict(tracking_capture_stack=True)
+    d["status"] = "ready"
+    entry = d.last_change()
+    assert entry is not None
+    return entry
+
+
+def test_actor_and_stack_are_the_caller_not_the_package() -> None:
+    entry = _mutate_from_named_function()
+    assert "_mutate_from_named_function" in entry.actor
+    assert entry.stack[0] == entry.actor
+    pkg = os.path.join("src", "pydatatracker") + os.sep
+    assert not [line for line in entry.stack if pkg in line]
+
+
+def test_stack_limit_counts_caller_frames_only() -> None:
+    def deep(d: TrackedDict, n: int) -> None:
+        if n == 0:
+            d["k"] = 1
+        else:
+            deep(d, n - 1)
+
+    d = TrackedDict(tracking_capture_stack=True)
+    deep(d, 40)
+    entry = d.last_change()
+    assert entry is not None
+    assert len(entry.stack) == 25
+
+
+def test_file_with_package_name_in_path_is_not_skipped(tmp_path: Path) -> None:
+    folder = tmp_path / "pydatatracker" / "src" / "pydatatracker"
+    folder.mkdir(parents=True)
+    script = folder / "user_code.py"
+    script.write_text(
+        "from pydatatracker import TrackedDict\n"
+        "def business(d):\n    d['a'] = 1\n"
+        "def run():\n    d = TrackedDict(tracking_capture_stack=True)\n"
+        "    business(d)\n    return d.last_change()\n"
+    )
+    namespace: dict[str, Any] = {}
+    exec(compile(script.read_text(), str(script), "exec"), namespace)
+    entry = namespace["run"]()
+    assert str(script) in entry.actor
+    assert "in business" in entry.actor
+
+
+def test_all_frames_in_package_falls_back_to_unfiltered(monkeypatch: pytest.MonkeyPatch) -> None:
+    entry = ChangeLogEntry("u", capture_stack=False, actor="x")
+    monkeypatch.setattr(changelog, "_is_package_file", lambda _name: True)
+    stack = entry.get_stack()
+    assert 0 < len(stack) <= 25
+    assert "in test_all_frames_in_package" in entry.find_relevant_actor()
