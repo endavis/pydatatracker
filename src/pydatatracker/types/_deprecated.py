@@ -18,6 +18,8 @@ from typing import Any
 # The package's own directory: a warning raised at class creation skips every frame in it, so it
 # points at the user's ``class`` statement however many ``__init_subclass__`` levels ran.
 _PACKAGE_DIR = str(Path(__file__).resolve().parent.parent)
+# Where a deprecation warning never points: it names the first caller outside these.
+_WARNING_SKIPS = [_PACKAGE_DIR]
 
 
 # Removal of every deprecated name below is not allowed before this release.
@@ -94,5 +96,5 @@ def _warn_old_hook(owner: type, old: str, new: str, extra: str) -> None:
         f"supported from {_REMOVAL_RELEASE}; define {new!r} instead.{extra}",
         DeprecationWarning,
         stacklevel=2,
-        skip_file_prefixes=(_PACKAGE_DIR,),
+        skip_file_prefixes=tuple(_WARNING_SKIPS),
     )

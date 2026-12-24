@@ -77,7 +77,6 @@ class _Members:
             location: str | None,
             trackable_item: "TrackBase",
             sync_lock: bool = False,
-            final: bool = False,
         ) -> None: ...
 
         @abstractmethod
@@ -100,9 +99,7 @@ class _Members:
         def _tracking_is_trackable(self, obj: Any) -> _TrackingKind: ...
 
         @abstractmethod
-        def _tracking_acquire_for_link(
-            self, child: "TrackBase", final: bool = False
-        ) -> list[Any]: ...
+        def _tracking_acquire_for_link(self, child: "TrackBase") -> list[Any]: ...
 
         @property
         @abstractmethod

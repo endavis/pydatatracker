@@ -180,6 +180,9 @@ declared field named `lock`, `unlock`, `last_change` or `changes_since`.
   `from pydatatracker.types._trackbase import TrackBase` still works. The one thing to notice is
   that `type(x).__mro__` of a tracked container lists the private mixin classes between
   `TrackBase` and the builtin base.
+- Every surviving mutant of the mutation run is now caught by a test or recorded, with the reason
+  it is harmless, in `.config/mutation-accepted.toml` (#261). Code that could never run was removed
+  from the private modules on the way; the public API and every behavior are unchanged.
 - `docs/usage/performance.md` is rewritten from `scripts/benchmark.py`, which now prints the
   page's tables in one run of under a minute per Python version (#230). It no longer says reads
   run at standard-library speed: `d[k]`, `l[i]` and attribute reads cost a few nanoseconds more than

@@ -124,16 +124,6 @@ def _same_value(old: Any, new: Any) -> bool:
     return isinstance(equal, bool) and equal
 
 
-def _location_text(location: Any) -> str:
-    """Return ``str(location)``, or the ``safe_repr`` placeholder when ``str`` raises."""
-    if type(location) is str:
-        return location
-    try:
-        return str(location)
-    except Exception:
-        return safe_repr(location)
-
-
 class _Delivery:
     """One change entry on its way to a node, its observers and its parents.
 
@@ -255,11 +245,8 @@ class _ChangeScope:
 
     def covers(self, node: Any) -> bool:
         """Return True if a change on ``node`` is delivered by this scope."""
-        return (
-            node._tracking_tree_lock is self.node._tracking_tree_lock
-            or (self.current is not None and self.current.node is node)
-            or any(delivery.node is node for delivery in self.queue)
-        )
+        # Lock groups only merge, so a node queued here can never belong to another tree.
+        return bool(node._tracking_tree_lock is self.node._tracking_tree_lock)
 
     def __enter__(self) -> "_ChangeScope":
         if _calls.scopes:
@@ -270,7 +257,7 @@ class _ChangeScope:
         _calls.scopes.append(self)
         return self
 
-    def add(self, node: Any, entry: ChangeLogEntry, settle: bool = True, skip: Any = None) -> None:
+    def add(self, node: Any, entry: ChangeLogEntry, *, settle: bool, skip: Any = None) -> None:
         """Record ``entry`` at ``node`` and queue its notification.
 
         Histories stay in the order the changes happened: before a new entry is
@@ -321,11 +308,7 @@ class _ChangeScope:
                 self.current = None
                 continue
             try:
-                if delivery.node._tracking_tree_lock is self.node._tracking_tree_lock:
-                    delivery.run()
-                else:
-                    with _TreeLockHold(delivery.node):
-                        delivery.run()
+                delivery.run()
             except Exception as exc:
                 failures.append(exc)
             self.current = None
