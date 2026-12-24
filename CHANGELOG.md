@@ -21,6 +21,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `unlock()` before deleting a locked attribute, and expect a `remove` entry in
   `tracking_changes()` for each delete.
 
+- `TrackedAttr.lock(name)` and `unlock(name)` now raise `ValueError` for a name that is not
+  monitored (neither declared in `_tracking_fields` nor added with
+  `tracking_add_attribute_to_monitor`), instead of recording a lock that protected nothing. A
+  monitored name that is currently unset can now be locked, which refuses its first assignment.
+  `tracking_get_original_value(name)` now raises `KeyError` for a name that was never monitored,
+  or monitored but never given a value, instead of returning `None`. Migration: lock only
+  monitored names (add the name with `tracking_add_attribute_to_monitor` first), and catch
+  `KeyError` where `None` was tested for.
+
 ### Changed
 
 - Removed the template skeleton's example scripts, the deployment and example pages, and the
@@ -38,6 +47,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   keeps its own change context, so a nested call, or a call from another thread that enters after
   an observer unlinked the object, can no longer wipe it and produce an entry with no action,
   location or value.
+- `tracking_get_original_value` returned `None` for attributes added with
+  `tracking_add_attribute_to_monitor`; it now returns the value held when monitoring started.
 - A stored or removed value whose `repr()` raises no longer leaves the container changed with no
   change entry and no observer notification (#196). The entry records a placeholder such as
   `<unrepresentable Handle: ValueError>`, and snapshots and the `init` entry do the same.

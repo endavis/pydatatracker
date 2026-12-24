@@ -264,6 +264,7 @@ class TrackedAttr(TrackBase):
         converted = self._tracking_convert_value(value, attribute_name)
         self._tracking_link_stored_value(converted, attribute_name)
         super().__setattr__(attribute_name, converted)
+        self._tracking_original_values[attribute_name] = converted
         self._tracking_create_change_locked(
             action="start monitoring",
             location=f"{attribute_name}",
@@ -383,20 +384,64 @@ class TrackedAttr(TrackBase):
     def tracking_get_original_value(self, attribute_name: str) -> Any:
         """Retrieve the original value of a specified tracked attribute.
 
-        This method looks up the original value of the given attribute name from
-        the dictionary that stores original values. If the attribute name is not
-        found, it returns None.
+        The original value is the value held when monitoring started: the first
+        assignment of a declared field, the value present when
+        ``tracking_add_attribute_to_monitor`` was called, or the first assignment
+        of a name registered before it was set. It survives reassignment and
+        ``del``. With auto-convert on it is the converted value, as stored.
 
         Args:
             attribute_name: The name of the attribute whose original value
                 is to be retrieved.
 
         Returns:
-            The original value of the specified attribute, or None if the
-                attribute does not exist.
+            The original value of the specified attribute.
+
+        Raises:
+            KeyError: If the name was never monitored, or is monitored (or declared)
+                but has never held a value.
 
         """
-        return self._tracking_original_values.get(attribute_name, None)
+        try:
+            return self._tracking_original_values[attribute_name]
+        except KeyError:
+            if self._tracking_is_lockable_name(attribute_name):
+                raise KeyError(
+                    f"{attribute_name!r} is monitored but has never held a value"
+                ) from None
+            raise KeyError(f"{attribute_name!r} is not a monitored attribute") from None
+
+    def _tracking_is_lockable_name(self, attribute_name: str) -> bool:
+        """Return whether a name is monitored or a declared field (set or not).
+
+        Args:
+            attribute_name: The attribute name.
+
+        Returns:
+            True if the name is monitored or declared in ``_tracking_fields``.
+
+        """
+        return (
+            attribute_name in self._tracking_attributes_to_monitor
+            or attribute_name in self._tracking_declared_fields
+        )
+
+    def _tracking_require_monitored(self, attribute_name: str, verb: str) -> None:
+        """Raise ``ValueError`` unless a name is monitored or a declared field.
+
+        Args:
+            attribute_name: The attribute name.
+            verb: ``lock`` or ``unlock``, for the message.
+
+        Raises:
+            ValueError: If the name is neither monitored nor declared.
+
+        """
+        if not self._tracking_is_lockable_name(attribute_name):
+            raise ValueError(
+                f"Cannot {verb} {attribute_name!r}: it is not a monitored attribute of "
+                f"{self.__class__.__name__}."
+            )
 
     def _tracking_lock_attribute(self, attribute_name: str) -> None:
         """Lock a specified attribute to prevent modifications.
@@ -414,6 +459,7 @@ class TrackedAttr(TrackBase):
 
         """
         with _TreeLockHold(self):
+            self._tracking_require_monitored(attribute_name, "lock")
             pending = self._tracking_lock_attribute_flags(attribute_name, set())
             _run_lock_notifications(pending, "lock()")
 
@@ -430,13 +476,10 @@ class TrackedAttr(TrackBase):
             The pending change-entry notifications.
 
         """
-        if not hasattr(self, attribute_name):
-            return []
-
         self._tracking_locked_attributes.add(attribute_name)
         pending: list[Callable[[], None]] = []
-        value = getattr(self, attribute_name)
-        if self._tracking_is_trackable(value):
+        value: Any = getattr(self, attribute_name, _NOT_SET)
+        if value is not _NOT_SET and self._tracking_is_trackable(value):
             pending.extend(value._tracking_lock_flags(seen))
         pending.append(
             partial(
@@ -465,6 +508,7 @@ class TrackedAttr(TrackBase):
 
         """
         with _TreeLockHold(self):
+            self._tracking_require_monitored(attribute_name, "unlock")
             pending = self._tracking_unlock_attribute_flags(attribute_name, set())
             _run_lock_notifications(pending, "unlock()")
 
@@ -501,8 +545,11 @@ class TrackedAttr(TrackBase):
     def lock(self, attribute_name: str = "") -> None:
         """Lock specified attributes to prevent modifications.
 
-        This method locks the given attribute or all monitored attributes,
-        preventing changes to their values. A locked object raises
+        This method locks the given attribute or all monitored attributes that
+        currently hold a value, preventing changes to their values. A named
+        attribute may be monitored but unset (declared and not yet assigned,
+        registered and not yet assigned, or deleted): its first assignment is
+        then refused. A locked object raises
         ``RuntimeError`` on assignment to any monitored attribute, including one
         added to monitoring after the lock. Locking is not counted: one
         ``unlock`` undoes any number of ``lock`` calls. Every flag in the tree is
@@ -514,6 +561,11 @@ class TrackedAttr(TrackBase):
 
         Returns:
             None
+
+        Raises:
+            ValueError: If ``attribute_name`` is not monitored and not a declared
+                field (including a name that does not exist). Nothing is changed
+                or logged.
 
         """
         if attribute_name:
@@ -537,7 +589,8 @@ class TrackedAttr(TrackBase):
         seen.add(id(self))
         pending: list[Callable[[], None]] = []
         for attribute in self._tracking_attributes_to_monitor:
-            pending.extend(self._tracking_lock_attribute_flags(attribute, seen))
+            if hasattr(self, attribute):
+                pending.extend(self._tracking_lock_attribute_flags(attribute, seen))
         self._tracking_locked = True
         pending.append(partial(self._tracking_create_change_locked, action="lock", method="lock"))
         return pending
@@ -564,6 +617,8 @@ class TrackedAttr(TrackBase):
             None
 
         Raises:
+            ValueError: If ``attribute_name`` is not monitored and not a declared
+                field. Unlocking a monitored name that is not locked does nothing.
             RuntimeError: Without ``attribute_name``, if a parent locks this object.
                 Nothing is changed or logged.
 
@@ -590,7 +645,10 @@ class TrackedAttr(TrackBase):
         seen.add(id(self))
         self._tracking_locked = False
         pending: list[Callable[[], None]] = []
-        for attribute in self._tracking_attributes_to_monitor:
+        extra = sorted(
+            self._tracking_locked_attributes.difference(self._tracking_attributes_to_monitor)
+        )
+        for attribute in [*self._tracking_attributes_to_monitor, *extra]:
             pending.extend(self._tracking_unlock_attribute_flags(attribute, seen))
         pending.append(partial(self._tracking_create_change_locked, action="unlock"))
         return pending
@@ -648,7 +706,7 @@ class TrackedAttr(TrackBase):
             # monitored list is only ever appended to, so a name that is not monitored
             # is a declared field being assigned for the first time. If monitored names
             # can ever be removed, this case needs its own handling again.
-            if self._tracking_locked:
+            if self._tracking_is_locked_attribute(attribute_name) or self._tracking_locked:
                 raise RuntimeError(
                     f"{self.__class__.__name__}.{attribute_name} is locked and cannot be modified."
                 )
