@@ -7,11 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking changes
+
+- `del obj.attr` on a monitored `TrackedAttr` attribute now records one `remove` entry
+  (`location` is the attribute name, `value` the removed value) and raises `RuntimeError` when the
+  attribute or the whole object is locked, like assignment (#192). This reverses the choice
+  recorded in #31 and #54, where `del` recorded nothing and ignored locks. Migration: call
+  `unlock()` before deleting a locked attribute, and expect a `remove` entry in
+  `tracking_changes()` for each delete.
+
 ### Fixed
 
 - A stored or removed value whose `repr()` raises no longer leaves the container changed with no
   change entry and no observer notification (#196). The entry records a placeholder such as
   `<unrepresentable Handle: ValueError>`, and snapshots and the `init` entry do the same.
+- Assigning a monitored attribute again after a `del` now records an `update` and keeps its
+  original value instead of replacing it (#192).
+- `unlock()` now clears the lock of an attribute that is unset, so it can be assigned again (#192).
 
 ## [0.2.1] - 2026-12-16
 
