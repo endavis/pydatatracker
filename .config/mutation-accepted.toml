@@ -82,15 +82,6 @@ diff = '''
 [[accepted]]
 module = "pydatatracker.config"
 function = "x_load_observers_from_json"
-reason = "Reading falls back to the locale encoding, which is UTF-8 wherever this runs; telling them apart needs a non-UTF-8 C locale, which a test cannot set from Python (#174)."
-diff = '''
--    data = json.loads(Path(path).read_text(encoding="utf-8"))
-+    data = json.loads(Path(path).read_text(encoding=None))
-'''
-
-[[accepted]]
-module = "pydatatracker.config"
-function = "x_load_observers_from_json"
 reason = "Codec lookup ignores case, so UTF-8 names the same codec as utf-8 (#174, #176)."
 diff = '''
 -    data = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -420,16 +411,6 @@ reason = "At most_recent == 0 both branches return [] (#173)."
 diff = '''
 -    if most_recent <= 0:
 +    if most_recent < 0:
-'''
-
-[[accepted]]
-module = "pydatatracker.types._trackbase"
-function = "xǁTrackBaseǁ_tracking_notify_observers"
-reason = "It is registered as an observer only on linked children and removed on unlink, so every entry it receives is its own or from a current child (#173)."
-diff = '''
--        change_log_entry.tracked_item_uuid != self._tracking_uuid
--        and change_log_entry.tracked_item_uuid in self._tracking_child_tracked_items
-+        change_log_entry.tracked_item_uuid != self._tracking_uuid or change_log_entry.tracked_item_uuid in self._tracking_child_tracked_items
 '''
 
 [[accepted]]

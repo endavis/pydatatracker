@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import datetime
 import logging
 import types
@@ -201,19 +202,25 @@ def test_logging_observer_uses_logger(caplog: pytest.LogCaptureFixture) -> None:
 def test_async_queue_observer_handles_coroutines() -> None:
     tracked = TrackedDict()
 
-    class DummyQueue:
+    class AsyncQueue:
         def __init__(self) -> None:
             self.items: list[object] = []
 
-        def put(self, value: object) -> None:
+        async def put(self, value: object) -> None:
             self.items.append(value)
 
-    queue = DummyQueue()
-    observer = async_queue_observer(queue)
-    tracked.tracking_add_observer(observer)
+    queue = AsyncQueue()
+    tracked.tracking_add_observer(async_queue_observer(queue))
 
-    tracked["foo"] = "bar"
-    assert queue.items
+    async def mutate() -> None:
+        tracked["foo"] = "bar"
+        assert queue.items == []  # the put runs as a task, not inline
+        await asyncio.sleep(0)
+
+    asyncio.run(mutate())
+
+    assert len(queue.items) == 1
+    assert queue.items[0]["extra"]["action"] == "add"  # type: ignore[index]
 
 
 def test_async_queue_observer_synchronous_queue() -> None:
