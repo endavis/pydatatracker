@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from pydatatracker import TrackedAttr, TrackedDict, TrackedList
-from pydatatracker.types._trackbase import _call_context, _calls
+from pydatatracker.types._trackbase import _call_context, _calls, _lock_owned
 from pydatatracker.utils.changelog import ChangeLogEntry
 
 
@@ -156,45 +156,57 @@ def test_still_linked_parent_forwards_child_entries() -> None:
     assert [_view(e)["location"] for e in root.tracking_changes()[before:]] == ["c:k"]
 
 
-def test_call_does_not_lose_context_when_another_thread_enters_after_unlink() -> None:
+class _WatchedLock:
+    """Wrap an ``RLock`` and set an event when the thread named ``watch`` asks for it."""
+
+    def __init__(self, watch: str, asked: threading.Event) -> None:
+        self._lock = threading.RLock()
+        self._watch = watch
+        self._asked = asked
+
+    def acquire(self, *args: Any, **kwargs: Any) -> bool:  # noqa: ANN401  # stand-in for RLock.acquire, which takes any args
+        if threading.current_thread().name == self._watch:
+            self._asked.set()
+        return self._lock.acquire(*args, **kwargs)
+
+    def release(self) -> None:
+        self._lock.release()
+
+
+def test_unlinking_in_an_observer_keeps_other_threads_out_of_the_unfinished_call() -> None:
     detached = threading.Event()
-    t2_mid = threading.Event()
-    t1_done = threading.Event()
-
-    class Task(TrackedDict):
-        widen = False
-
-        def _tracking_release_child(
-            self,
-            item: Any,  # noqa: ANN401  # any removed value
-            relocate: bool = True,
-        ) -> None:
-            if Task.widen and threading.current_thread().name == "T2":
-                t2_mid.set()
-                t1_done.wait(5)
-            super()._tracking_release_child(item, relocate)
+    t2_asked = threading.Event()
+    problems: list[str] = []
 
     pending = TrackedList()
     done = TrackedList()
-    task = Task({"status": "new", "sub": TrackedDict()})
+    task = TrackedDict({"status": "new", "sub": TrackedDict()})
     pending.append(task)
+    for node in (pending, done, task):
+        node._tracking_tree_lock = _WatchedLock("T2", t2_asked)  # type: ignore[assignment]
 
     def move_when_done(entry: ChangeLogEntry) -> None:
-        if entry.extra.get("value") == "done":
-            pending.remove(task)
-            done.append(task)
-            detached.set()
-            t2_mid.wait(5)
+        if entry.extra.get("value") != "done":
+            return
+        pending.remove(task)
+        done.append(task)
+        detached.set()
+        # T2 has asked for the lock while this call still owns it: it is blocked.
+        if not t2_asked.wait(10):
+            problems.append("T2 never asked for the tree lock")
+            return
+        if not _lock_owned(task._tracking_tree_lock):
+            problems.append("T1 no longer owns the tree lock")
+        if [_view(e)["location"] for e in task.tracking_changes()[1:]] != ["status"]:
+            problems.append("T2 changed the task before T1's call finished")
 
     task.tracking_add_observer(move_when_done, priority=90)
 
     def t1() -> None:
         task["status"] = "done"
-        t1_done.set()
 
     def t2() -> None:
-        detached.wait(5)
-        Task.widen = True
+        detached.wait(10)
         task["sub"] = 5
 
     a = threading.Thread(target=t1, name="T1")
@@ -205,6 +217,7 @@ def test_call_does_not_lose_context_when_another_thread_enters_after_unlink() ->
     b.join(10)
     assert not a.is_alive()
     assert not b.is_alive()
+    assert problems == []
     assert dict(task) == {"status": "done", "sub": 5}
     assert [_view(e) for e in task.tracking_changes()[1:]] == [
         {"action": "update", "location": "status", "value": "done", "method": "__setitem__"},
