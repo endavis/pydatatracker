@@ -47,7 +47,7 @@ def test_tracking_uuid_matches_entries_and_is_read_only(
 
 
 def test_copy_gets_new_uuid() -> None:
-    a = TrackedDict()
+    a: TrackedDict[Any, Any] = TrackedDict()
     assert copy.copy(a).tracking_uuid != a.tracking_uuid
 
 
@@ -55,8 +55,8 @@ def test_copy_gets_new_uuid() -> None:
 
 
 def test_detach_stops_forwarding_and_releases_child() -> None:
-    parent = TrackedDict()
-    child = TrackedDict(tracking_parent=parent, tracking_location="kid")
+    parent: TrackedDict[Any, Any] = TrackedDict()
+    child: TrackedDict[Any, Any] = TrackedDict(tracking_parent=parent, tracking_location="kid")
     child["a"] = 1
     assert _last(parent).action == "add"
     count = len(parent.tracking_changes())
@@ -71,15 +71,15 @@ def test_detach_stops_forwarding_and_releases_child() -> None:
 
 
 def test_detach_records_no_entry() -> None:
-    parent = TrackedDict()
-    child = TrackedList(tracking_parent=parent, tracking_location="kid")
+    parent: TrackedDict[Any, Any] = TrackedDict()
+    child: TrackedList[Any] = TrackedList(tracking_parent=parent, tracking_location="kid")
     before = len(parent.tracking_changes())
     parent.tracking_detach_child(child)
     assert len(parent.tracking_changes()) == before
 
 
 def test_detach_refuses_stored_child() -> None:
-    child = TrackedDict()
+    child: TrackedDict[Any, Any] = TrackedDict()
     parent = TrackedDict({"k": child})
     with pytest.raises(ValueError, match="held by this container"):
         parent.tracking_detach_child(child)
@@ -91,7 +91,7 @@ def test_detach_refuses_held_attribute_child() -> None:
     class Holder(TrackedAttr):
         tracking_fields: ClassVar[tuple[str, ...]] = ("kid",)
 
-    kid = TrackedDict()
+    kid: TrackedDict[Any, Any] = TrackedDict()
     holder = Holder()
     holder.kid = kid
     with pytest.raises(ValueError, match="held by this container"):
@@ -99,28 +99,28 @@ def test_detach_refuses_held_attribute_child() -> None:
 
 
 def test_detach_refuses_attached_then_stored_child() -> None:
-    parent = TrackedList()
-    child = TrackedDict(tracking_parent=parent, tracking_location="0")
+    parent: TrackedList[Any] = TrackedList()
+    child: TrackedDict[Any, Any] = TrackedDict(tracking_parent=parent, tracking_location="0")
     parent.append(child)
     with pytest.raises(ValueError, match="held by this container"):
         parent.tracking_detach_child(child)
 
 
 def test_detach_unattached_and_foreign_values() -> None:
-    parent = TrackedDict()
+    parent: TrackedDict[Any, Any] = TrackedDict()
     with pytest.raises(ValueError, match="not attached"):
         parent.tracking_detach_child(TrackedDict())
     with pytest.raises(TypeError):
         parent.tracking_detach_child({})  # type: ignore[arg-type]
-    child = TrackedDict(tracking_parent=parent)
+    child: TrackedDict[Any, Any] = TrackedDict(tracking_parent=parent)
     parent.tracking_detach_child(child)
     with pytest.raises(ValueError, match="not attached"):
         parent.tracking_detach_child(child)
 
 
 def test_detach_on_locked_parent_unlocks_child() -> None:
-    parent = TrackedDict()
-    child = TrackedDict(tracking_parent=parent, tracking_location="kid")
+    parent: TrackedDict[Any, Any] = TrackedDict()
+    child: TrackedDict[Any, Any] = TrackedDict(tracking_parent=parent, tracking_location="kid")
     parent.tracking_lock()
     assert _locked(child)
     parent.tracking_detach_child(child)
@@ -132,9 +132,9 @@ def test_detach_on_locked_parent_unlocks_child() -> None:
 
 
 def test_detach_keeps_child_locked_by_another_parent() -> None:
-    one = TrackedDict()
-    two = TrackedDict()
-    child = TrackedDict(tracking_parent=one, tracking_location="a")
+    one: TrackedDict[Any, Any] = TrackedDict()
+    two: TrackedDict[Any, Any] = TrackedDict()
+    child: TrackedDict[Any, Any] = TrackedDict(tracking_parent=one, tracking_location="a")
     two._tracking_add_child_tracked_item("b", child)
     one.tracking_lock()
     two.tracking_lock()
@@ -145,8 +145,8 @@ def test_detach_keeps_child_locked_by_another_parent() -> None:
 
 
 def test_detach_leaves_directly_locked_child_under_unlocked_parent() -> None:
-    parent = TrackedDict()
-    child = TrackedDict(tracking_parent=parent, tracking_location="kid")
+    parent: TrackedDict[Any, Any] = TrackedDict()
+    child: TrackedDict[Any, Any] = TrackedDict(tracking_parent=parent, tracking_location="kid")
     parent.tracking_detach_child(child)
     child.tracking_lock()
     assert _locked(child)
@@ -156,7 +156,7 @@ def test_detach_leaves_directly_locked_child_under_unlocked_parent() -> None:
 
 
 def test_old_method_names_warn_at_caller_and_behave() -> None:
-    d = TrackedDict()
+    d: TrackedDict[Any, Any] = TrackedDict()
     with _old_warns(r"lock\(\) is deprecated; use tracking_lock") as rec:
         d.lock()
     assert rec[0].filename == HERE
@@ -207,7 +207,7 @@ def test_override_of_old_method_warns_and_is_not_called_by_package() -> None:
 
     assert rec[0].filename == HERE
     parent = Mine()
-    child = TrackedDict(tracking_parent=parent, tracking_location="k")
+    child: TrackedDict[Any, Any] = TrackedDict(tracking_parent=parent, tracking_location="k")
     parent.tracking_lock()
     assert _locked(child)
     assert calls == []
@@ -221,7 +221,7 @@ def test_override_of_old_method_warns_and_is_not_called_by_package() -> None:
 def test_field_with_old_method_name_is_user_data(name: str) -> None:
     obj = type("Odd", (TrackedAttr,), {"tracking_fields": (name,)})()
     assert obj._tracking_attributes_to_monitor == []
-    value = TrackedDict()
+    value: TrackedDict[Any, Any] = TrackedDict()
     setattr(obj, name, value)
     assert obj.__dict__[name] is value
     assert obj._tracking_is_lockable_name(name)
@@ -386,7 +386,7 @@ def test_record_init_is_inherited_from_parent_and_option() -> None:
 
     assert Quiet().tracking_changes() == []
     assert Quiet(tracking_record_init=True).tracking_changes()[0].action == "init"
-    kid = TrackedDict(tracking_parent=Quiet())
+    kid: TrackedDict[Any, Any] = TrackedDict(tracking_parent=Quiet())
     assert kid.tracking_changes() == []
 
 
@@ -396,18 +396,18 @@ def test_record_init_is_inherited_from_parent_and_option() -> None:
 def test_ordinary_operations_raise_no_deprecation_warning() -> None:
     with warnings.catch_warnings():
         warnings.simplefilter("error", DeprecationWarning)
-        root = TrackedDict(tracking_auto_convert=True)
+        root: TrackedDict[Any, Any] = TrackedDict(tracking_auto_convert=True)
         root["l"] = [1, {"x": 2}]
         root["l"].append(3)
         root["d"] = {"n": {"m": 1}}
         root["d"]["n"]["m"] = 2
         root.tracking_lock()
         root.tracking_unlock()
-        other = TrackedDict()
+        other: TrackedDict[Any, Any] = TrackedDict()
         root["other"] = other
         root.tracking_lock()
         root.tracking_unlock()
-        child = TrackedList(tracking_parent=root, tracking_location="c")
+        child: TrackedList[Any] = TrackedList(tracking_parent=root, tracking_location="c")
         root.tracking_lock()
         root.tracking_detach_child(child)
         root.tracking_unlock()

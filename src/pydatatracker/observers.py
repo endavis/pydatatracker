@@ -8,7 +8,7 @@ import json
 import logging
 import threading
 from collections import deque
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from importlib import import_module
 from pathlib import Path
 from typing import Any
@@ -199,7 +199,7 @@ class ConfigKeyError(KeyError):
         return str(self.args[0]) if self.args else ""
 
 
-def build_observer_from_config(config: dict[str, Any]) -> Callable[[ChangeLogEntry], None]:
+def build_observer_from_config(config: Mapping[str, Any]) -> Callable[[ChangeLogEntry], None]:
     """Instantiate an observer from a config dictionary.
 
     Raises:

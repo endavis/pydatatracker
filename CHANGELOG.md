@@ -121,6 +121,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   See Deprecated (#227).
 - `__all__` in `pydatatracker.observers`, `pydatatracker.exporters` and `pydatatracker.config`
   (#227).
+- `TrackedList[T]` and `TrackedDict[K, V]` are generic, so `TrackedList[int]` and
+  `TrackedDict[str, int]` work for a type checker and at run time, and reads return `T` and `V`
+  instead of `Any`. `TrackedList` accepts any iterable as data, `__getitem__`, `get`, `pop`,
+  `setdefault`, `update` and `__setitem__` have the builtins' overloads, and iterating a
+  `ChangeCollector` type-checks. Runtime behavior is unchanged except that `__orig_class__`
+  (set by a call on `TrackedList[int]`) is no longer copied or pickled. A type checker now rejects a
+  wrong-typed write, such as `TrackedList[int]().append("x")`, and asks for a type on an empty
+  container (`ints: TrackedList[int] = TrackedList()`). `tests/typed_usage.py` is checked by
+  `doit code_type_check`, and `disallow_any_generics` is on for the package source (#226).
 - `ChangeLogEntry.replace(**changes)` returns a standalone entry with some attributes replaced;
   `FrozenList` and `ReadOnlyDict` in `pydatatracker.utils.changelog` are the read-only list and
   dict of an entry (#224).
