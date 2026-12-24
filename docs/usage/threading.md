@@ -57,7 +57,10 @@ Concurrent mutation of one tree of tracked containers is safe. The choice is rec
 
 ## Observers
 
-Observers run with the tree lock held.
+Observers run with the tree lock held, after the call that made the change has stored its values
+and linked its children. A change an observer makes to the same tree is recorded at once and
+delivered after the observers already notified, in the order the changes happened; a change it
+makes to another tree is delivered when that call returns.
 
 - An observer that mutates another tree while a thread in that tree does the reverse can deadlock.
 - An observer that stores a node of its own tree into another tree, while this thread already holds

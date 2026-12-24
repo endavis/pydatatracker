@@ -33,6 +33,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   monitored names (add the name with `tracking_add_attribute_to_monitor` first), and catch
   `KeyError` where `None` was tested for.
 
+- A call that changes nothing now records no entry (#220). Assigning to a `TrackedList` index or
+  slice, a `TrackedDict` key or `update` key, or a monitored `TrackedAttr` attribute the same
+  object, or an equal value of the same type, records nothing; `1` replaced by `1.0` or `True`,
+  and a type whose `==` raises or returns a non-bool, still records. The new object is stored all
+  the same, and an equal but distinct tracked child replaces the old one, which stops forwarding.
+  `extend([])`, `+= []`, `*= 1`, `*=` on an empty list, assigning or deleting an empty slice,
+  `update()`, `update({})`, `|= {}` and a `setdefault` whose conversion hook stored the key itself
+  record nothing either. Migration: do not count on an entry per assignment; compare
+  `tracking_changes()` lengths only for calls that change something.
+- Observers now run after the call that made the change has finished its own work (#220). A
+  change an observer makes to the same tree is recorded at once but its observers run after the
+  ones already notified, so every observer, and each parent's history, sees the changes in the
+  order they happened; before, a nested change reached the later observers first, and the parent
+  history could list it out of order. An observer failure of a nested change is raised by the
+  outermost call. Migration: an observer that mutated the tree and relied on being called again
+  immediately, inside its own notification, is now called after the current round.
+
 ### Changed
 
 - Containers now share their tree lock through a group that is merged with one pointer, so the
@@ -79,6 +96,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `copy.deepcopy` and `pickle` of a container in a cycle no longer raise `AttributeError` when the
   copy starts from the linked child; the copy keeps the original's links and counts (#242).
+- Every mutator, `TrackedAttr` assignment, `start monitoring` and `del obj.attr` now runs through
+  one pipeline that builds the entry, records it and notifies (#220). `TrackedList.remove`
+  records the element the list held, not the argument (`remove(True)` on `[1]` records `1`). A
+  child whose `unlock()` observer raises while it is being stored (list, dict or attribute) now
+  stays stored and linked, with the parent's entry recorded, and the failure is raised after the
+  call's own state is final; a later failure in the same batch still undoes it. A mutation before
+  `super().__init__()` raises `AttributeError` for a list and a dict.
+  `lock()` and `unlock()` record every entry before the first observer runs.
 - Reading a capped history (`tracking_changes`, `changes_since`, `last_change`,
   `tracking_get_formatted_updates`, `ChangeCollector`) no longer raises "deque mutated during
   iteration" while another thread writes; the read retries a copy and takes no lock (#228).

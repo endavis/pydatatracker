@@ -11,7 +11,9 @@ location, a removed child no longer does, and a locked tree refuses every mutati
 Operations the audit found to diverge are left out, each naming the issue that will
 fix it:
 
-* no-op calls are logged (#220), so no test asserts an entry count for them
+* no-op calls record nothing, but a change the contents comparison cannot see (``1``
+  replaced by ``True``) records one, so a step asserts only that it records at most one
+  entry
 * a partly applied ``update`` or ``extend`` on malformed input, and ``sort`` after a
   failed comparison (#228)
 
@@ -169,6 +171,7 @@ class _OracleMachine(RuleBasedStateMachine):
         got = _outcome(call, self.tracked)
         assert got == expected
         recorded = len(self.tracked.tracking_changes()) - changes
+        assert recorded <= 1
         if got[0] == "raised":
             assert recorded == 0
         elif self.snapshot() != before:

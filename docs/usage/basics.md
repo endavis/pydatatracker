@@ -40,6 +40,25 @@ monitored attribute. Deleting a monitored attribute records one `remove` entry a
 `RuntimeError` when the attribute or the object is locked; assigning it again records an
 `update` and keeps the original value.
 
+A call that changes nothing records nothing. Besides the calls that were already no-ops
+(`pop` of a missing key with a default, `clear` of an empty container, a `sort` or `reverse` that
+moves nothing), these now record no entry: `extend([])`, `+= []`, `*= 1`, any `*=` on an empty
+list, assigning or deleting an empty slice, `update()` and `update({})`, a `setdefault` whose
+`_tracking_convert_item` hook stored the key itself, and assigning a value to an index, key,
+slice, `update` key or monitored attribute that is the same object as the old one or an equal
+value of the same type (`==` returns the `bool` `True`). `1` replaced by `1.0` or `True`, or a type
+whose `==` raises or returns a non-bool, still records. An equal value is stored all the same: the
+new object replaces the old one, and an equal but distinct tracked child is linked while the old
+one stops forwarding, without an entry. `TrackedList.remove` records the element the list held,
+which can differ from the argument (`True` removes `1`).
+
+Observers run once the call's own state is final: the value is stored, the child linked and the
+change recorded at every parent. When an observer changes the same tree, that change is recorded
+at once but its observers run after the ones already notified, so every observer sees the changes
+in the order they happened, and each parent's history lists them in that order too. An observer
+failure raised by a nested change surfaces from the outermost call. A change to another tree
+is delivered when that call ends.
+
 In-place operators (`list += x`, `list *= n`, `dict |= x`) and slice assignment or
 deletion on a `TrackedList` are tracked and respect `lock()`. A slice change is one
 `update` entry whose location is `repr(slice)`, for example `slice(0, 2, None)`.
@@ -64,8 +83,8 @@ attribute's lock, but the object stays locked while a parent locks it, so writes
 
 If an observer raises during `lock()` or `unlock()`, the exception still reaches the caller,
 but only after every node in the tree is locked or unlocked and every `lock` or `unlock`
-entry is recorded. One failure is raised as is; several are raised together as an
-`ExceptionGroup`. A child shared by two parents is locked, and logged, once.
+entry is recorded, before the first observer runs. One failure is raised as is; several
+are raised together as an `ExceptionGroup`. A child shared by two parents is locked, and logged, once.
 
 ### Storing an already-tracked container
 

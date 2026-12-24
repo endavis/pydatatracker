@@ -151,7 +151,10 @@ def test_removed_items_still_record_what_the_change_log_always_did() -> None:
     assert parent.tracking_changes()[-1].extra["removed_items"] == repr([second])
 
     dct = TrackedDict({"a": 1, "b": 2})
+    before = len(dct.tracking_changes())
     dct.update(a=dct["a"])
+    assert len(dct.tracking_changes()) == before  # an equal value records nothing
+    dct.update(a=dct["a"], c=3)
     assert dct.tracking_changes()[-1].extra["removed_items"] == "[]"
 
 

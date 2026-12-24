@@ -217,13 +217,16 @@ def _acquire_node_lock(node: Any) -> Any:
         group = node._tracking_tree_lock
 
 
-def _run_lock_notifications(pending: list[Callable[[], None]], operation: str) -> None:
-    """Run every pending lock/unlock entry notification, then raise observer failures.
+def _run_lock_notifications(node: Any, pending: list[Callable[[], None]], operation: str) -> None:
+    """Record every pending lock/unlock entry, then notify observers and raise failures.
 
-    A failing observer does not stop the rest, so every node gets its entry. One
-    failure is re-raised as is, several as an ``ExceptionGroup``.
+    The entries are recorded inside one ``_ChangeScope``, so every node has its entry
+    before the first observer runs. A failing observer does not stop the rest. One
+    failure is re-raised as is, several as an ``ExceptionGroup``. When the call is
+    nested in another call on the same tree, delivery and failures wait for that call.
 
     Args:
+        node: The node whose ``lock()`` or ``unlock()`` is running.
         pending: Callables that record one change entry each.
         operation: The public method name, for the group message.
 
@@ -232,18 +235,9 @@ def _run_lock_notifications(pending: list[Callable[[], None]], operation: str) -
         ExceptionGroup: Every exception raised, when more than one observer failed.
 
     """
-    failures: list[Exception] = []
-    for notify in pending:
-        try:
+    with _ChangeScope(node, operation):
+        for notify in pending:
             notify()
-        except ExceptionGroup as group:
-            failures.extend(e for e in group.exceptions if isinstance(e, Exception))
-        except Exception as exc:
-            failures.append(exc)
-    if len(failures) == 1:
-        raise failures[0]
-    if failures:
-        raise ExceptionGroup(f"{len(failures)} observers raised during {operation}", failures)
 
 
 class _TreeLockHold:
@@ -412,13 +406,11 @@ def check_lock(method: Callable[..., Any]) -> Callable[..., Any]:
         Returns:
             The result of the method if the instance is not locked.
 
+        Raises:
+            RuntimeError: If the instance is locked.
+            AttributeError: If the instance is used before ``TrackBase.__init__`` ran.
+
         """
-        # Not yet initialised (no tree lock): nothing else can hold a reference.
-        lock = getattr(self, "_tracking_tree_lock", None)
-        if lock is None:
-            if getattr(self, "_tracking_locked", False):
-                raise RuntimeError(f"{self.__class__.__name__} is locked and cannot be modified.")
-            return method(self, *args, **kwargs)
         held = _acquire_node_lock(self)
         try:
             if self._tracking_locked:
@@ -435,10 +427,12 @@ TrackingContext = dict[str, Any]
 
 
 _calls = threading.local()
-"""Per-thread stack of ``(owner, context, journal)`` for the tracked calls now running.
+"""Per-thread state of the tracked calls now running.
 
-The journal lists the child links and occurrence counts the call made, so a call that
-raises can put them back (see ``TrackBase._tracking_undo_journal``).
+``stack`` holds ``(owner, context, journal)`` for each call. The journal lists the child
+links and occurrence counts the call made, so a call that raises can put them back (see
+``TrackBase._tracking_undo_journal``). ``scopes`` holds the open ``_ChangeScope`` objects,
+which deliver the calls' entries once the outermost call's state is final.
 """
 
 # Second element of a journal record for a tally increment (a refused, unlinked store).
@@ -534,48 +528,237 @@ def track_changes(method: Callable[..., Any]) -> Callable[..., Any]:
     return wrapper
 
 
+def _same_value(old: Any, new: Any) -> bool:
+    """Return True if replacing ``old`` with ``new`` changes nothing a log would show.
+
+    The same object, or two objects of the same type whose ``==`` returns the bool
+    ``True``. A different type (``1`` and ``1.0``), a non-bool result or an exception
+    raised by ``==`` all count as a change.
+
+    Args:
+        old: The value held before.
+        new: The value stored.
+
+    """
+    if old is new:
+        return True
+    if type(old) is not type(new):
+        return False
+    try:
+        equal = old == new
+    except Exception:
+        return False
+    return isinstance(equal, bool) and equal
+
+
+class _Delivery:
+    """One change entry on its way to a node, its observers and its parents.
+
+    ``receive`` re-homes and records the entry at the node, ``settle`` does that for
+    every ancestor too, and ``run`` also calls the observers. Each step happens once.
+    """
+
+    __slots__ = ("entry", "forwards", "node", "received")
+
+    def __init__(self, node: Any, entry: ChangeLogEntry) -> None:
+        self.node = node
+        self.entry: ChangeLogEntry | None = entry
+        self.received = False
+        self.forwards: list[_Delivery] | None = None
+
+    def receive(self) -> bool:
+        """Record the entry at the node; return False if the node dropped it."""
+        if not self.received:
+            self.received = True
+            self.entry = self.node._tracking_receive_change(self.entry)
+        return self.entry is not None
+
+    def expand(self) -> "list[_Delivery]":
+        """Return one delivery per live parent of the node, made on first use."""
+        if self.forwards is None:
+            entry = self.entry
+            if entry is None:
+                return []
+            self.forwards = [
+                _Delivery(parent, entry) for _uuid, parent in self.node._tracking_parent_items()
+            ]
+        return self.forwards
+
+    def settle(self) -> None:
+        """Record the entry at the node and at every ancestor, without notifying."""
+        if self.receive():
+            for forward in self.expand():
+                forward.settle()
+
+    def run(self) -> None:
+        """Record the entry at the node if needed, then notify its observers and parents."""
+        if self.receive():
+            self.node._tracking_deliver_change(self)
+
+
+class _ChangeScope:
+    """Delivers the entries of one outermost call on a tree once its state is final.
+
+    A scope opens on a per-thread stack when a tracked call starts and no open scope
+    covers its node. A call on the same tree made while it is open (an observer, a
+    ``_tracking_convert_item`` hook, ``child.unlock()`` during linking) joins it: its
+    data and history are written at once, its notifications queue in the order the
+    changes happened. A call on another tree opens its own scope and delivers when it
+    ends. The caller must hold the tree lock for the whole ``with`` block.
+    """
+
+    __slots__ = ("current", "node", "opened", "operation", "queue")
+
+    def __init__(self, node: Any, operation: str | None = None) -> None:
+        self.node = node
+        self.operation = operation
+        self.queue: deque[_Delivery] = deque()
+        self.current: _Delivery | None = None
+        self.opened = False
+
+    def covers(self, node: Any) -> bool:
+        """Return True if a change on ``node`` is delivered by this scope."""
+        return (
+            node._tracking_tree_lock is self.node._tracking_tree_lock
+            or (self.current is not None and self.current.node is node)
+            or any(delivery.node is node for delivery in self.queue)
+        )
+
+    def __enter__(self) -> "_ChangeScope":
+        joined = _covering_scope(self.node)
+        if joined is not None:
+            return joined
+        self.opened = True
+        _calls.scopes.append(self)
+        return self
+
+    def add(self, node: Any, entry: ChangeLogEntry, settle: bool = True) -> None:
+        """Record ``entry`` at ``node`` and queue its notification.
+
+        Histories stay in the order the changes happened: before a new entry is
+        recorded, the delivery in progress and the last queued one are settled, since
+        every earlier one already is. The scope's own call passes ``settle=False`` so
+        its entry reaches the ancestors only when it is delivered.
+
+        Args:
+            node: The node the entry belongs to.
+            entry: The entry, already built.
+            settle: Record the entry at the ancestors now.
+
+        """
+        if self.current is not None:
+            self.current.settle()
+        if self.queue:
+            self.queue[-1].settle()
+        delivery = _Delivery(node, entry)
+        delivery.receive()
+        if settle:
+            delivery.settle()
+        self.queue.append(delivery)
+
+    def _drain(self) -> list[Exception]:
+        """Deliver the queued entries in order, also those queued meanwhile."""
+        failures: list[Exception] = []
+        while self.queue:
+            self.current = delivery = self.queue.popleft()
+            try:
+                if delivery.node._tracking_tree_lock is self.node._tracking_tree_lock:
+                    delivery.run()
+                else:
+                    with _TreeLockHold(delivery.node):
+                        delivery.run()
+            except Exception as exc:
+                failures.append(exc)
+            self.current = None
+        return failures
+
+    def __exit__(self, kind: Any, exc: BaseException | None, _tb: Any) -> None:
+        if not self.opened:
+            return
+        failures: list[Exception] = []
+        try:
+            if exc is None or isinstance(exc, Exception):
+                failures = self._drain()
+        finally:
+            _calls.scopes.remove(self)
+        if not failures:
+            return
+        if exc is not None:
+            for failure in failures:
+                exc.add_note(f"an observer of an earlier change also raised {failure!r}")
+            return
+        if len(failures) == 1 and self.operation is None:
+            raise failures[0]
+        flat: list[Exception] = []
+        for failure in failures:
+            if isinstance(failure, ExceptionGroup):
+                flat.extend(e for e in failure.exceptions if isinstance(e, Exception))
+            else:
+                flat.append(failure)
+        if len(flat) == 1:
+            raise flat[0]
+        raise ExceptionGroup(
+            f"{len(flat)} observers raised during {self.operation or 'one call'}", flat
+        )
+
+
+def _covering_scope(node: Any) -> "_ChangeScope | None":
+    """Return the innermost open scope of this thread that delivers ``node``'s changes."""
+    scopes: list[_ChangeScope] | None = getattr(_calls, "scopes", None)
+    if scopes is None:
+        _calls.scopes = []
+        return None
+    for scope in reversed(scopes):
+        if scope.covers(node):
+            return scope
+    return None
+
+
 def _run_tracked(self: Any, method: Callable[..., Any], args: Any, kwargs: Any) -> Any:
     """Run ``method`` and record its change; the caller must hold the tree lock.
 
-    Captures the state before and after the method and logs the change. A body that
-    raises has the child links and counts it made undone. The entry is created with
-    ``_tracking_create_change_locked`` because the lock is already held.
+    The body fills its call-local context (see ``_call_context``) with the change it
+    made. Here the entry is built, recorded and delivered: no ``action`` means nothing
+    changed, and a body that replaced values one for one lists the pairs under
+    ``_replaces``; when every pair is ``_same_value`` nothing is recorded either.
+    Observers run once the call's own state is final, in the order the changes
+    happened. A body that raises has the child links and counts it made undone, and
+    its exception wins over observer failures.
     """
-    # reset the tracking context
-    # Equivalent mutants (#180): Read only under the snapshot condition that first overwrites it
-    # with repr(self).
-    data_pre_change = None  # pragma: no mutate
-    if self._tracking_capture_snapshots and self._tracking_is_trackable(self) in [
-        "TrackedDict",
-        "TrackedList",
-    ]:
-        data_pre_change = safe_repr(self)
-
-    # This call's own context: the body fills it, nothing else can reach it.
-    ctx: TrackingContext = {}
-    journal: list[tuple[Any, Any, Any]] = []
-
-    stack = getattr(_calls, "stack", None)
-    if stack is None:
-        stack = _calls.stack = []
-    stack.append((self, ctx, journal))
-    try:
-        result = method(self, *args, **kwargs)
-    except BaseException:
-        stack.pop()
-        self._tracking_undo_journal(journal)
-        raise
-    stack.pop()
-
-    if "action" in ctx:
-        if self._tracking_capture_snapshots and self._tracking_is_trackable(self) in [
+    own = _ChangeScope(self)
+    with own as scope:
+        snapshots = self._tracking_capture_snapshots and self._tracking_is_trackable(self) in [
             "TrackedDict",
             "TrackedList",
-        ]:
-            ctx["data_pre_change"] = data_pre_change
-            ctx["data_post_change"] = safe_repr(self)
-        ctx["method"] = method.__name__
-        self._tracking_create_change_locked(**ctx)
+        ]
+        data_pre_change = safe_repr(self) if snapshots else None
+
+        # This call's own context: the body fills it, nothing else can reach it.
+        ctx: TrackingContext = {}
+        journal: list[tuple[Any, Any, Any]] = []
+
+        stack = getattr(_calls, "stack", None)
+        if stack is None:
+            stack = _calls.stack = []
+        stack.append((self, ctx, journal))
+        try:
+            result = method(self, *args, **kwargs)
+        except BaseException:
+            stack.pop()
+            self._tracking_undo_journal(journal)
+            raise
+        stack.pop()
+
+        replaces: list[tuple[Any, Any]] | None = ctx.pop("_replaces", None)
+        unchanged = replaces is not None and all(_same_value(o, n) for o, n in replaces)
+        if "action" in ctx and not unchanged:
+            if snapshots:
+                ctx["data_pre_change"] = data_pre_change
+                ctx["data_post_change"] = safe_repr(self)
+            ctx.setdefault("method", method.__name__)
+            if ctx["method"] is None:
+                del ctx["method"]
+            scope.add(self, self._tracking_build_change(**ctx), settle=scope is not own)
 
     return result
 
@@ -1686,43 +1869,43 @@ class TrackBase:
         ]
 
     def _tracking_notify_observers(self, change_log_entry: ChangeLogEntry) -> None:
-        """Re-home, record and notify observers of a change entry.
+        """Re-home, record and notify observers of a change entry, and pass it to the parents.
 
-        An entry that came from a linked child is first copied and re-homed under this
-        object: the child's location is added to the tree and prefixed to
-        ``extra["location"]``. An entry from a source that is neither this object nor
-        a current child is dropped: nothing is recorded or notified. The (possibly
-        re-homed) entry is then recorded here,
-        which is a no-op for an entry this object created itself, and passed on.
-
-        This method iterates through the list of observers, sorted by priority, and
-        notifies each observer of the provided change log entry. It ensures that all
-        registered observers receive updates about changes, maintaining synchronization
-        between the tracked objects and their observers.
-
-        Every live observer runs, in priority order, even when an earlier one raises.
-        Only ``Exception`` is collected; a ``BaseException`` such as ``KeyboardInterrupt``
-        propagates at once. After the loop, a single failure is re-raised as the original
-        exception object and several are raised together as an ``ExceptionGroup`` in run
-        order. Each failure gets a note naming the change entry and saying the mutation
-        and entry were already committed.
+        Runs a ``_Delivery`` of the entry to this node, now. A call that is changing the
+        tree delivers through its ``_ChangeScope`` instead, so observers run after the
+        call's own state is final.
 
         Args:
             change_log_entry: The change log entry that records changes to an object.
-
-        Returns:
-            None
 
         Raises:
             Exception: The single exception an observer raised.
             ExceptionGroup: Every exception raised, when more than one observer failed.
 
         """
+        _Delivery(self, change_log_entry).run()
+
+    def _tracking_receive_change(self, change_log_entry: ChangeLogEntry) -> ChangeLogEntry | None:
+        """Re-home and record a change entry at this node; run no observer.
+
+        An entry that came from a linked child is first copied and re-homed under this
+        object: the child's location is added to the tree and prefixed to
+        ``extra["location"]``. An entry from a source that is neither this object nor
+        a current child is dropped: nothing is recorded. The (possibly re-homed) entry
+        is then recorded here, which is a no-op for an entry this object created itself.
+
+        Args:
+            change_log_entry: The entry this node was given.
+
+        Returns:
+            The entry as recorded here, or None if it was dropped.
+
+        """
         if change_log_entry.tracked_item_uuid != self._tracking_uuid:
             if change_log_entry.tracked_item_uuid not in self._tracking_child_tracked_items:
                 # The source is no longer a child of this object, for example an observer
-                # unlinked it earlier in the same notification round: record nothing.
-                return
+                # unlinked it first: record nothing.
+                return None
             child = self._tracking_child_tracked_items[change_log_entry.tracked_item_uuid]
             location = self._tracking_child_location(child)
             new_change = change_log_entry.copy(change_log_entry.extra["type"], self._tracking_uuid)
@@ -1736,7 +1919,30 @@ class TrackBase:
             change_log_entry = new_change
 
         self._tracking_record_change(change_log_entry)
+        return change_log_entry
 
+    def _tracking_deliver_change(self, delivery: _Delivery) -> None:
+        """Call this node's observers with a recorded entry, then its parents'.
+
+        Every live observer runs, in priority order, even when an earlier one raises.
+        Only ``Exception`` is collected; a ``BaseException`` such as ``KeyboardInterrupt``
+        propagates at once. Parents come after every user observer, in link order. After
+        the loop, a single failure is re-raised as the original exception object and
+        several are raised together as an ``ExceptionGroup`` in run order. Each failure
+        gets a note naming the change entry and saying the mutation and entry were
+        already committed.
+
+        Args:
+            delivery: The delivery whose entry ``_tracking_receive_change`` recorded.
+
+        Raises:
+            Exception: The single exception an observer raised.
+            ExceptionGroup: Every exception raised, when more than one observer failed.
+
+        """
+        change_log_entry = delivery.entry
+        if change_log_entry is None:
+            return
         failures: list[Exception] = []
         priorities = sorted(self._tracking_observers.keys())
         for priority in priorities:
@@ -1750,12 +1956,9 @@ class TrackBase:
                     observer(change_log_entry)
                 except Exception as exc:
                     failures.append(exc)
-        # Parents come after every user observer, in link order. The snapshot is taken
-        # now, so a parent an observer unlinked this round is not in it; one unlinked by
-        # another parent's observer still drops the entry in its own source check.
-        for _uuid, parent in self._tracking_parent_items():
+        for forward in delivery.expand():
             try:
-                parent._tracking_notify_observers(change_log_entry)
+                forward.run()
             except Exception as exc:
                 failures.append(exc)
         if not failures:
@@ -1789,19 +1992,32 @@ class TrackBase:
             self._tracking_create_change_locked(**kwargs)
 
     def _tracking_create_change_locked(self, **kwargs: Any) -> None:
-        """Create a change log entry; the caller must hold the tree lock.
+        """Create a change log entry, record it and notify; the caller must hold the tree lock.
+
+        The entry is built by ``_tracking_build_change`` and delivered through the open
+        ``_ChangeScope`` of this tree, or a scope of its own when none is open: observers
+        run after the call that is changing the tree has made all of its changes.
+
+        Args:
+            **kwargs: Additional keyword arguments to include in the change log entry.
+
+        """
+        own = _ChangeScope(self)
+        with own as scope:
+            scope.add(self, self._tracking_build_change(**kwargs), settle=scope is not own)
+
+    def _tracking_build_change(self, **kwargs: Any) -> ChangeLogEntry:
+        """Build a change log entry for this object without recording it.
 
         This method generates a new change log entry based on the provided keyword
         arguments. It includes details such as the action performed, the state of
-        the object before and after the change, and any additional context. The
-        change log entry is then added to the list of tracked changes and observers
-        are notified.
+        the object before and after the change, and any additional context.
 
         Args:
             **kwargs: Additional keyword arguments to include in the change log entry.
 
         Returns:
-            None
+            The new entry, with this object's place in the tree added.
 
         """
         if "locked" not in kwargs:
@@ -1818,8 +2034,7 @@ class TrackBase:
         change_log_entry.add_to_tree(
             self._tracking_format_tree_location(change_log_entry.extra.get("location", None))
         )
-        self._tracking_record_change(change_log_entry)
-        self._tracking_notify_observers(change_log_entry)
+        return change_log_entry
 
     def _tracking_record_change(self, change_log_entry: ChangeLogEntry) -> bool:
         """Append an entry to the change history unless it is already recorded.
@@ -1963,7 +2178,7 @@ class TrackBase:
 
         """
         with _TreeLockHold(self):
-            _run_lock_notifications(self._tracking_lock_flags(set()), "lock()")
+            _run_lock_notifications(self, self._tracking_lock_flags(set()), "lock()")
 
     def _tracking_lock_flags(self, seen: set[int]) -> list[Callable[[], None]]:
         """Set the lock flag on this node and its subtree; run no user code.
@@ -2024,7 +2239,7 @@ class TrackBase:
     def _tracking_unlock_unchecked(self) -> None:
         """Unlock this item and its unprotected subtree without the parent-lock check."""
         with _TreeLockHold(self):
-            _run_lock_notifications(self._tracking_unlock_flags(set()), "unlock()")
+            _run_lock_notifications(self, self._tracking_unlock_flags(set()), "unlock()")
 
     def _tracking_unlock_flags(self, seen: set[int]) -> list[Callable[[], None]]:
         """Clear the lock flag on this node and its unprotected subtree; run no user code.

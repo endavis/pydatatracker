@@ -199,6 +199,11 @@ class TrackedList(TrackBase, list):
         single ``update`` whose location is ``repr(index)`` (for example
         ``"slice(0, 2, None)"``); old items no longer held are unlinked.
 
+        Nothing is recorded when every replaced value is the same object as, or an
+        equal value of the same type as, the one it replaces (an empty slice assigned
+        to an empty slice included). The new object is stored all the same: an equal
+        but distinct tracked child replaces the old one, which stops forwarding.
+
         Args:
             index: The index or slice at which to set the item(s).
             item: The item to set, or an iterable of items for a slice.
@@ -234,6 +239,7 @@ class TrackedList(TrackBase, list):
 
         if old_item is not None and old_item is not item:
             ctx.setdefault("removed_items", []).append(old_item)
+        ctx["_replaces"] = [(old_item, item)]
         ctx["action"] = "update"
         ctx["value"] = item
         ctx["location"] = index
@@ -273,6 +279,8 @@ class TrackedList(TrackBase, list):
         removed = [old for old in old_items if id(old) not in kept]
         if removed:
             ctx.setdefault("removed_items", []).extend(removed)
+        if len(old_items) == len(converted):
+            ctx["_replaces"] = list(zip(old_items, converted, strict=True))
         ctx["action"] = "update"
         ctx["value"] = converted
         ctx["location"] = repr(index)
@@ -284,7 +292,7 @@ class TrackedList(TrackBase, list):
 
         An int index deletes one item. A slice deletes every item it covers and is
         recorded as a single ``update`` whose location is ``repr(index)``; the removed
-        items are unlinked.
+        items are unlinked. A slice that covers nothing records nothing.
 
         Args:
             index: The index or slice to delete.
@@ -303,6 +311,8 @@ class TrackedList(TrackBase, list):
         ctx = _call_context(self)
         if isinstance(index, slice):
             old_items = list(list.__getitem__(self, index))
+            if not old_items:
+                return  # no-op: records nothing
             super().__delitem__(index)
             for old in old_items:
                 self._tracking_release_child(old)
@@ -365,7 +375,8 @@ class TrackedList(TrackBase, list):
 
         This method extends the tracked list by appending items from another list,
         converting each item to a tracked value if necessary. It also updates the
-        tracking context with the action details.
+        tracking context with the action details. Extending with nothing records
+        nothing.
 
         Args:
             items: The iterable of items to extend the tracked list with. It is
@@ -379,6 +390,8 @@ class TrackedList(TrackBase, list):
         """
         ctx = _call_context(self)
         items = list(items)
+        if not items:
+            return  # no-op: records nothing
         count = len(self)
         new_data = self._tracking_store_items(
             (item, count + offset) for offset, item in enumerate(items)
@@ -420,7 +433,8 @@ class TrackedList(TrackBase, list):
         ``n <= 0`` empties the list and records a ``remove`` that unlinks children.
         Repeated children stay a single child entry, whose occurrence count grows by
         the repeats. The ``_tracking_convert_item`` hook is not called: no new values
-        are added, only existing ones repeated.
+        are added, only existing ones repeated. ``*= 1``, and any repeat of an empty
+        list, changes nothing and records nothing.
 
         Args:
             n: The repeat count.
@@ -441,6 +455,8 @@ class TrackedList(TrackBase, list):
                 f"can't multiply sequence by non-int of type '{type(n).__name__}'"
             ) from None
         old_items = list(list.__iter__(self))
+        if not old_items or count == 1:
+            return self  # no-op: records nothing
         if count <= 0:
             list.clear(self)
             for old in old_items:
@@ -517,7 +533,9 @@ class TrackedList(TrackBase, list):
         """Remove an item from the tracked list.
 
         This method removes the first occurrence of the specified item from the
-        tracked list, updating the tracking context with the action details.
+        tracked list, updating the tracking context with the action details. The
+        entry records the element the list held, which may differ from ``item`` when
+        they only compare equal (``True`` and ``1``).
 
         Args:
             item: The item to remove from the list.
@@ -535,17 +553,15 @@ class TrackedList(TrackBase, list):
         try:
             index = super().index(item)
         except ValueError:
-            index = None
-        stored = self[index] if index is not None else None
-
-        super().remove(item)
-
-        if index is not None:
-            self._tracking_release_child(stored)
-            ctx.setdefault("removed_items", []).append(stored)
+            super().remove(item)  # raises the builtin ValueError; nothing is recorded
+            raise
+        stored = list.__getitem__(self, index)
+        list.__delitem__(self, index)
+        self._tracking_release_child(stored)
+        ctx.setdefault("removed_items", []).append(stored)
 
         ctx["action"] = "remove"
-        ctx["value"] = item
+        ctx["value"] = stored
         ctx["location"] = index
 
     @check_lock
