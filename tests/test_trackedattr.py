@@ -719,14 +719,15 @@ def test_locked_instance_rejects_pending_name_first_assignment() -> None:
     assert not hasattr(obj, "later")
 
 
-def test_locked_instance_still_allows_delete() -> None:
+def test_locked_instance_refuses_delete() -> None:
     obj = SampleTrackedAttr()
     obj.lock()
     before = len(obj.tracking_changes())
 
-    del obj.name
+    with pytest.raises(RuntimeError, match="is locked"):
+        del obj.name
 
-    assert not hasattr(obj, "name")
+    assert obj.name == "alpha"
     assert len(obj.tracking_changes()) == before
 
 
@@ -828,20 +829,49 @@ def test_attr_unset_marker_string_is_a_real_value() -> None:
     assert obj.tracking_get_original_value("a") == 1
 
 
-def test_attr_reassignment_after_delete_initializes_the_original_value_without_an_update() -> None:
+def test_attr_reassignment_after_delete_records_update_and_keeps_original() -> None:
     obj: Any = DeclaredAttr()
     del obj.a
     before = len(obj.tracking_changes())
 
     obj.a = "#!NotSet"
 
-    assert len(obj.tracking_changes()) == before
-    assert obj.tracking_get_original_value("a") == "#!NotSet"
+    assert len(obj.tracking_changes()) == before + 1
+    assert _latest_change(obj).extra["action"] == "update"
+    assert obj.tracking_get_original_value("a") == 1
 
     obj.a = "later"
 
-    assert len(obj.tracking_changes()) == before + 1
-    assert obj.tracking_get_original_value("a") == "#!NotSet"
+    assert len(obj.tracking_changes()) == before + 2
+    assert obj.tracking_get_original_value("a") == 1
+
+
+class MonitoredLate(TrackedAttr):
+    """TrackedAttr whose ``hp`` is monitored via tracking_add_attribute_to_monitor."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.hp = 10
+        self.tracking_add_attribute_to_monitor("hp")
+
+
+@pytest.mark.parametrize("kind", ["declared", "added"])
+def test_attr_reassignment_after_delete_records_update_for_every_monitored_kind(
+    kind: str,
+) -> None:
+    obj: Any = DeclaredAttr() if kind == "declared" else MonitoredLate()
+    name = "a" if kind == "declared" else "hp"
+    original = obj.tracking_get_original_value(name)
+    before = len(obj.tracking_changes())
+
+    delattr(obj, name)
+    setattr(obj, name, 7)
+
+    changes = obj.tracking_changes()[before:]
+    assert [c.extra["action"] for c in changes] == ["remove", "update"]
+    assert changes[1].extra["data_pre_change"] == "None"
+    assert getattr(obj, name) == 7
+    assert obj.tracking_get_original_value(name) == original
 
 
 @pytest.mark.parametrize("result", [[], [False], 0, 1, None, AmbiguousTruth()])
@@ -992,14 +1022,14 @@ def test_first_assignment_of_declared_field_while_locked_message_is_exact() -> N
         obj.e = 1
 
 
-def test_attr_pending_name_set_deleted_and_set_again_records_one_start() -> None:
+def test_attr_pending_name_set_deleted_and_set_again_records_start_remove_and_update() -> None:
     obj: Any = TrackedAttr()
     obj.tracking_add_attribute_to_monitor("a")
     obj.a = 1
     del obj.a
     obj.a = 2
 
-    assert _actions(obj) == ["init", "start monitoring"]
+    assert _actions(obj) == ["init", "start monitoring", "remove", "update"]
 
 
 def test_attr_self_assignment_keeps_stored_child_location() -> None:
@@ -1082,3 +1112,105 @@ def test_attr_single_attribute_subtree_at_depth() -> None:
     assert inner._tracking_known_uuids_tree(2, {0: False, 1: False}, attribute_name="x") == [
         f" |   |   |-> Location: x Item: TrackedDict:{inner.x._tracking_uuid}"
     ]
+
+
+def test_attr_delete_records_one_remove_entry() -> None:
+    holder = Holder()
+    holder.other = 5
+    before = len(holder.tracking_changes())
+
+    del holder.other
+
+    changes = holder.tracking_changes()
+    assert len(changes) == before + 1
+    extra = changes[-1].extra
+    assert extra["action"] == "remove"
+    assert extra["method"] == "__delattr__"
+    assert extra["location"] == "other"
+    assert extra["value"] == "5"
+
+
+def test_attr_delete_refused_on_locked_object() -> None:
+    holder = Holder()
+    holder.lock()
+    before = len(holder.tracking_changes())
+
+    with pytest.raises(RuntimeError, match=r"Holder\.other is locked and cannot be modified\."):
+        del holder.other
+
+    assert holder.other == 0
+    assert len(holder.tracking_changes()) == before
+
+
+def test_attr_delete_refused_on_locked_attribute() -> None:
+    holder = Holder()
+    holder.lock("other")
+    before = len(holder.tracking_changes())
+
+    with pytest.raises(RuntimeError, match=r"Holder\.other is locked and cannot be modified\."):
+        del holder.other
+
+    assert holder.other == 0
+    assert len(holder.tracking_changes()) == before
+
+
+def test_attr_assign_after_delete_is_update_and_keeps_original() -> None:
+    obj: Any = DeclaredAttr()
+    del obj.a
+    before = len(obj.tracking_changes())
+
+    obj.a = 1
+
+    changes = obj.tracking_changes()
+    assert len(changes) == before + 1
+    assert changes[-1].extra["action"] == "update"
+    assert changes[-1].extra["value"] == "1"
+    assert changes[-1].extra["data_pre_change"] == "None"
+    assert obj.tracking_get_original_value("a") == 1
+
+
+def test_attr_first_assignment_of_unset_attribute_stores_original_without_entry() -> None:
+    obj: Any = DeclaredAttr()
+    obj.__dict__.pop("a")
+    obj._tracking_original_values.pop("a")
+    before = len(obj.tracking_changes())
+
+    obj.a = 7
+
+    assert len(obj.tracking_changes()) == before
+    assert obj.tracking_get_original_value("a") == 7
+
+
+def test_attr_unlock_clears_lock_on_unset_attribute() -> None:
+    holder = Holder()
+    holder.__dict__.pop("other")
+    holder._tracking_locked_attributes.add("other")
+
+    holder.unlock("other")
+
+    assert "other" not in holder._tracking_locked_attributes
+    holder.other = 9
+    assert holder.other == 9
+
+
+def test_attr_delete_unset_monitored_attribute_raises_without_entry() -> None:
+    holder = Holder()
+    del holder.other
+    before = len(holder.tracking_changes())
+
+    with pytest.raises(AttributeError):
+        del holder.other
+
+    assert len(holder.tracking_changes()) == before
+
+
+def test_attr_delete_unmonitored_attribute_ignores_lock_and_records_nothing() -> None:
+    holder = Holder()
+    setattr(holder, "plain", 1)  # noqa: B010  # undeclared attribute, not monitored
+    holder.lock()
+    before = len(holder.tracking_changes())
+
+    delattr(holder, "plain")
+
+    assert not hasattr(holder, "plain")
+    assert len(holder.tracking_changes()) == before

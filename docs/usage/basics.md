@@ -36,7 +36,9 @@ construction entries are not forwarded to its parent. Assigning a container into
 parent records one `add` or `update` entry on the parent whose value holds the
 assigned container. Replacing or deleting a monitored `TrackedAttr` attribute stops
 forwarding from the old child, unless the same object is still held under another
-monitored attribute.
+monitored attribute. Deleting a monitored attribute records one `remove` entry and raises
+`RuntimeError` when the attribute or the object is locked; assigning it again records an
+`update` and keeps the original value.
 
 In-place operators (`list += x`, `list *= n`, `dict |= x`) and slice assignment or
 deletion on a `TrackedList` are tracked and respect `lock()`. A slice change is one

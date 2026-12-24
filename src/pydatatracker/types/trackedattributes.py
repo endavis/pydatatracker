@@ -152,6 +152,7 @@ class TrackedAttr(TrackBase):
         self._tracking_locked_attributes: set[str] = set()
         self._tracking_original_values: dict[str, Any] = {}
         self._tracking_pending_monitor: set[str] = set()
+        self._tracking_deleted_attributes: set[str] = set()
         for name in self._tracking_declared_fields:
             if name in self.__dict__ or hasattr(type(self), name):
                 self._tracking_start_declared_field(name, getattr(self, name))
@@ -325,7 +326,22 @@ class TrackedAttr(TrackBase):
 
         """
         if original_value is _NOT_SET:
-            self._tracking_original_values[attribute_name] = new_value
+            if attribute_name not in self._tracking_deleted_attributes:
+                self._tracking_original_values.setdefault(attribute_name, new_value)
+                return
+            self._tracking_deleted_attributes.discard(attribute_name)
+            # Assigned again after a delete: the first original value survives and
+            # the assignment is always an ordinary update (nothing was held, so
+            # ``data_pre_change`` is None and no equality shortcut applies).
+            self._tracking_create_change_locked(
+                action="update",
+                method=method,
+                location=f"{attribute_name}",
+                value=new_value,
+                attribute_locked=self._tracking_is_locked_attribute(attribute_name),
+                data_pre_change=None,
+                data_post_change=getattr(self, attribute_name),
+            )
             return
         if original_value is new_value:
             return
@@ -428,14 +444,15 @@ class TrackedAttr(TrackBase):
 
         """
         with _TreeLockHold(self):
-            if not hasattr(self, attribute_name):
-                return
-
             if attribute_name in self._tracking_locked_attributes:
                 self._tracking_locked_attributes.discard(attribute_name)
-                value = getattr(self, attribute_name)
-                if self._tracking_is_trackable(value) and not value._tracking_any_parent_locks():
-                    value.unlock()
+                if hasattr(self, attribute_name):
+                    value = getattr(self, attribute_name)
+                    if (
+                        self._tracking_is_trackable(value)
+                        and not value._tracking_any_parent_locks()
+                    ):
+                        value.unlock()
 
                 self._tracking_create_change_locked(
                     action="unlock",
@@ -598,8 +615,21 @@ class TrackedAttr(TrackBase):
             object.__delattr__(self, attribute_name)
             return
         with _TreeLockHold(self):
+            if self._tracking_is_locked_attribute(attribute_name) or self._tracking_locked:
+                raise RuntimeError(
+                    f"{self.__class__.__name__}.{attribute_name} is locked and cannot be modified."
+                )
             old_value = self.__dict__.get(attribute_name)
             object.__delattr__(self, attribute_name)
+            self._tracking_deleted_attributes.add(attribute_name)
+            self._tracking_create_change_locked(
+                action="remove",
+                method="__delattr__",
+                location=f"{attribute_name}",
+                value=old_value,
+                attribute_locked=False,
+                data_pre_change=old_value,
+            )
             self._tracking_release_child(old_value)
 
     def _tracking_known_uuids_tree(
