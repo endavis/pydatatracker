@@ -22,7 +22,7 @@ Every tracked change is recorded as a `ChangeLogEntry`. [ADR-0005](../decisions/
 | `path` | `tuple` | The real keys and indexes from the container that holds the entry down to the change. |
 | `value` | `str` or `None` | The new value as rendered text. Same as `extra["value"]`. |
 | `old_value` | `str` or `None` | The replaced value of an `update`, as rendered text. `None` when nothing was replaced (a first assignment, an `add`, a `remove`). |
-| `extra` | `dict` | The flat dictionary of earlier releases, unchanged: `action`, `method`, `value`, `location`, `type`, `locked` and the per-method extras. |
+| `extra` | `dict` | The flat dictionary of earlier releases, with the same keys: `action`, `method`, `value`, `location`, `type`, `locked` and the per-method extras. |
 | `truncated` | `bool` | True when a rendered text was cut at the [limit](#bounded-values). |
 | `uuid`, `tracked_item_uuid`, `created_time`, `actor`, `stack`, `tree` | | As before. |
 
@@ -30,7 +30,7 @@ Every tracked change is recorded as a `ChangeLogEntry`. [ADR-0005](../decisions/
 
 ## Actions
 
-| Action | Recorded today by |
+| Action | Recorded by |
 | :--- | :--- |
 | `init` | construction, with `tracking_record_init=True` |
 | `add` | a new key, `setdefault` of a missing key, `update(...)` that writes only new keys, `append`, `insert`, `extend`, `+=`, `*=` |

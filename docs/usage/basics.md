@@ -167,8 +167,8 @@ print([entry.extra["location"] for entry in changes])
 
 `TrackedList.sort` and `TrackedList.reverse` record one `reorder` entry for a real reorder. Its
 `value` is the permutation as text: the old indexes in their new order, so
-`new = [old[i] for i in ast.literal_eval(value)]`. Its `location` lists every index, comma-joined. A sort or reverse
-that leaves the order unchanged records nothing.
+`new = [old[i] for i in ast.literal_eval(value)]`. Its `location` lists every index, comma-joined.
+A sort or reverse that leaves the order unchanged records nothing.
 
 ```python
 tracked = TrackedList(["c", "a", "b"])

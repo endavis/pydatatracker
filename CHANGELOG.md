@@ -86,18 +86,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `ChangeLogEntry` has typed `action`, `method`, `path`, `value` and `old_value`. `path` is a tuple
   of the real keys and indexes from the recording container down to the change, so key `1` and key
-  `"1"` differ; `extra` keeps its keys (the values change as the entry above says). `FilteredObserver` takes `paths=` (a prefix match, a list in a
-  JSON config). `to_dict()` gains `path` and always serialises to JSON: a key such as `bytes`,
+  `"1"` differ; `extra` keeps its keys (its values change as described under Breaking changes).
+  `FilteredObserver` takes `paths=` (a prefix match, a list in a JSON config). `to_dict()` gains `path` and always serialises to JSON: a key such as `bytes`,
   `date` or `frozenset` is exported as `{"type", "repr"}` instead of raising from the write.
   Rendered values longer than `MAX_RENDERED_LENGTH` (100,000 characters) are cut and end in
   `...<truncated N more characters>`. See [What a change entry contains](docs/usage/change-entries.md)
   and ADR-0005 (#222).
-
 - `old_value` is set on an `update` that replaced a value: the old value of a key, index, slice
   or attribute, and for `dict.update` a `dict` of the replaced values. A first assignment, an
   assignment after `del`, an `add` and a `remove` have none (#223). A new action, `reorder`,
   is recorded by `sort` and `reverse`. Rendering `old_value` costs one more `repr` per
-  overwrite; see the pull request for the measured cost.
+  overwrite, which shows only when the replaced value is large.
 - `tests/test_entry_replay.py` replays the entries of a `TrackedDict`, `TrackedList` and
   `TrackedAttr` into their contents, as the reference for a consumer (#223).
 
