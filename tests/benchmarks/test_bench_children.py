@@ -12,11 +12,11 @@ ROUNDS = 20
 
 
 def _child_list(size: int) -> TrackedList:
-    return TrackedList([{"i": i} for i in range(size)])
+    return TrackedList([{"i": i} for i in range(size)], tracking_auto_convert=True)
 
 
 def _child_dict(size: int) -> TrackedDict:
-    return TrackedDict({str(i): {"i": i} for i in range(size)})
+    return TrackedDict({str(i): {"i": i} for i in range(size)}, tracking_auto_convert=True)
 
 
 def _nested_payload(depth: int) -> Any:
@@ -29,7 +29,8 @@ def _nested_payload(depth: int) -> Any:
 
 def _build_chain(depth: int) -> Any:
     payload = _nested_payload(depth)
-    return TrackedDict(payload) if isinstance(payload, dict) else TrackedList(payload)
+    container = TrackedDict if isinstance(payload, dict) else TrackedList
+    return container(payload, tracking_auto_convert=True)
 
 
 def _leaf(root: Any) -> Any:
@@ -43,12 +44,22 @@ def _leaf(root: Any) -> Any:
             node = node[0]
 
 
+def test_builders_make_tracked_children() -> None:
+    """The benchmarks measure nothing unless the nested values are tracked."""
+    assert all(isinstance(child, TrackedDict) for child in _child_list(3))
+    assert all(isinstance(child, TrackedDict) for child in _child_dict(3).values())
+    root = _build_chain(8)
+    before = len(root.tracking_changes())
+    _leaf(root)["leaf"] = 1
+    assert len(root.tracking_changes()) == before + 1
+
+
 @pytest.mark.benchmark
 @pytest.mark.parametrize("size", SIZES)
 def test_bench_children_list_build(benchmark: Any, size: int) -> None:
     """Benchmark building a TrackedList holding `size` trackable children."""
     data = [{"i": i} for i in range(size)]
-    benchmark(TrackedList, data)
+    benchmark(TrackedList, data, tracking_auto_convert=True)
 
 
 @pytest.mark.benchmark
@@ -56,7 +67,7 @@ def test_bench_children_list_build(benchmark: Any, size: int) -> None:
 def test_bench_children_dict_build(benchmark: Any, size: int) -> None:
     """Benchmark building a TrackedDict holding `size` trackable children."""
     data = {str(i): {"i": i} for i in range(size)}
-    benchmark(TrackedDict, data)
+    benchmark(TrackedDict, data, tracking_auto_convert=True)
 
 
 @pytest.mark.benchmark
@@ -131,6 +142,33 @@ def test_bench_children_list_slice_assign_all(benchmark: Any, size: int) -> None
 
 
 @pytest.mark.benchmark
+@pytest.mark.parametrize("size", SIZES)
+def test_bench_children_list_append_pop(benchmark: Any, size: int) -> None:
+    """Benchmark appending and popping a scalar at the end of a list of `size` children."""
+    items = _child_list(size)
+
+    def append_pop() -> None:
+        items.append(0)
+        items.pop()
+
+    benchmark.pedantic(append_pop, rounds=ROUNDS, iterations=1)
+
+
+@pytest.mark.benchmark
+@pytest.mark.parametrize("size", SIZES)
+def test_bench_children_move_subtree(benchmark: Any, size: int) -> None:
+    """Benchmark moving a subtree of `size` children to another key of its tree."""
+
+    def setup() -> tuple[tuple[TrackedDict], dict[str, Any]]:
+        return (TrackedDict({"a": _child_dict(size)}),), {}
+
+    def move(root: TrackedDict) -> None:
+        root["b"] = root.pop("a")
+
+    benchmark.pedantic(move, setup=setup, rounds=ROUNDS, iterations=1)
+
+
+@pytest.mark.benchmark
 @pytest.mark.parametrize("depth", DEPTHS)
 def test_bench_children_depth_build(benchmark: Any, depth: int) -> None:
     """Benchmark building a nested tracked chain `depth` levels deep."""
@@ -142,10 +180,12 @@ def test_bench_children_depth_build(benchmark: Any, depth: int) -> None:
 def test_bench_children_depth_mutate_leaf(benchmark: Any, depth: int) -> None:
     """Benchmark mutating the leaf of a nested tracked chain `depth` levels deep."""
 
-    def setup() -> tuple[tuple[Any], dict[str, Any]]:
-        return (_leaf(_build_chain(depth)),), {}
+    # Children hold their parents weakly, so the root must stay referenced.
+    def setup() -> tuple[tuple[Any, Any], dict[str, Any]]:
+        root = _build_chain(depth)
+        return (_leaf(root), root), {}
 
-    def mutate(leaf: Any) -> None:
+    def mutate(leaf: Any, _root: Any) -> None:
         leaf["leaf"] = 1
 
     benchmark.pedantic(mutate, setup=setup, rounds=ROUNDS, iterations=1)
