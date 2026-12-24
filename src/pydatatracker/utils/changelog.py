@@ -1,9 +1,9 @@
-# Project: bastproxy
+# Project: pydatatracker
 # Filename: pydatatracker/utils/changelog.py
 #
 # File Description: Holds items for change tracking
 #
-# Docstrings last checked and updated: 12/19/2024
+# Docstrings last checked and updated: 12/24/2026
 #
 # By: Bast
 r"""Change logging functionality for tracking modifications in data structures.
@@ -43,6 +43,7 @@ import inspect
 import os
 import pprint
 import threading
+from collections.abc import Iterable
 from pathlib import Path
 from random import getrandbits
 from typing import Any
@@ -58,6 +59,24 @@ _STACK_LIMIT = 25
 # file by path and not by a name match (works on Windows and for an installed package).
 _PACKAGE_PREFIX = os.path.normcase(str(Path(__file__).resolve().parent.parent)) + os.sep
 _PACKAGE_FRAME_CACHE: dict[str, bool] = {}
+_SNAPSHOT_ATTEMPTS = 1000
+
+
+def _snapshot(history: Iterable[Any]) -> list[Any]:
+    """Copy a change history that another thread may be appending to.
+
+    Iterating a capped history (a ``deque``) while a writer appends can raise
+    ``RuntimeError: deque mutated during iteration``. The copy is retried, taking no lock,
+    so a reader never waits for a writer or its observers.
+    """
+    for _ in range(_SNAPSHOT_ATTEMPTS - 1):
+        try:
+            return list(history)
+        except RuntimeError:
+            continue
+    return list(history)
+
+
 _TIMESTAMP_LOCK = threading.Lock()
 _last_timestamp = datetime.datetime.min.replace(tzinfo=datetime.UTC)
 _ONE_MICROSECOND = datetime.timedelta(microseconds=1)

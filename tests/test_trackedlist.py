@@ -937,3 +937,33 @@ def test_tracked_list_slice_assignment_records_new_values() -> None:
         "locked": "False",
         "type": "TrackedList",
     }
+
+
+def test_tracked_list_sort_key_and_reverse_are_keyword_only() -> None:
+    tracked = TrackedList([3, 1, 2])
+    with pytest.raises(TypeError):
+        tracked.sort(len)
+    with pytest.raises(TypeError):
+        tracked.sort(None, True)
+    assert list(tracked) == [3, 1, 2]
+
+
+def test_tracked_list_sort_failed_comparison_leaves_list_unchanged() -> None:
+    """The builtin may leave the list partly sorted; the tracked list stays as it was."""
+    tracked = TrackedList([3, "a", 1])
+    before = len(tracked.tracking_changes())
+    with pytest.raises(TypeError):
+        tracked.sort()
+    assert list(tracked) == [3, "a", 1]
+    assert len(tracked.tracking_changes()) == before
+
+
+def test_tracked_list_imul_non_int_message_matches_list() -> None:
+    plain = [1]
+    tracked = TrackedList([1])
+    with pytest.raises(TypeError) as expected:
+        plain *= 1.5  # type: ignore[arg-type]
+    with pytest.raises(TypeError) as actual:
+        tracked *= 1.5
+    assert str(actual.value) == str(expected.value)
+    assert list(tracked) == [1]

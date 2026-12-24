@@ -13,8 +13,6 @@ fix it:
 
 * a child held twice: its stored location is not the first index (#217)
 * no-op calls are logged (#220), so no test asserts an entry count for them
-* ``pop`` of an unhashable key on an empty dict: ``dict`` raises ``KeyError``, the
-  tracked dict ``TypeError``
 * a partly applied ``update`` or ``extend`` on malformed input, and ``sort`` after a
   failed comparison (#228)
 
@@ -439,9 +437,6 @@ class _DictMachine(_OracleMachine):
 
     @rule(key=_KEYS, default=st.one_of(st.none(), _VALUES))
     def pop(self, key: Spec, default: Spec | None) -> None:
-        if key[0] == "u" and not self.oracle:
-            # CPython's dict.pop raises KeyError on an empty dict without hashing the key.
-            return
         if default is None:
             self.step(lambda c: c.pop(self.key(key)))
         else:

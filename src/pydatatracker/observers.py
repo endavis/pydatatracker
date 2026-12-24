@@ -6,14 +6,15 @@ import asyncio
 import inspect
 import json
 import logging
+import threading
 from collections import deque
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from importlib import import_module
 from pathlib import Path
 from typing import Any
 
 from .exporters import HttpExporter, JsonLinesExporter, KafkaExporter, S3Exporter
-from .utils.changelog import ChangeLogEntry
+from .utils.changelog import ChangeLogEntry, _snapshot
 
 _background_tasks: set[asyncio.Task[None]] = set()
 
@@ -57,20 +58,23 @@ class ChangeCollector:
     def as_list(self) -> list[ChangeLogEntry]:
         """Return collected changes as a list (in arrival order)."""
 
-        return list(self._changes)
+        return _snapshot(self._changes)
 
     def last(self) -> ChangeLogEntry | None:
         """Return the most recent collected change."""
 
-        return self._changes[-1] if self._changes else None
+        try:
+            return self._changes[-1]
+        except IndexError:
+            return None
 
     def filtered(self, action: str) -> list[ChangeLogEntry]:
         """Return collected changes matching a specific action."""
 
-        return [entry for entry in self._changes if entry.extra.get("action") == action]
+        return [entry for entry in _snapshot(self._changes) if entry.extra.get("action") == action]
 
-    def __iter__(self) -> Iterable[ChangeLogEntry]:
-        return iter(self._changes)
+    def __iter__(self) -> Iterator[ChangeLogEntry]:
+        return iter(_snapshot(self._changes))
 
 
 class FilteredObserver:
@@ -160,13 +164,44 @@ def async_queue_observer(queue: Any) -> Callable[[ChangeLogEntry], None]:
     return _observer
 
 
+class ConfigKeyError(KeyError):
+    """A ``KeyError`` for a missing config key whose ``str`` is the plain message."""
+
+    def __str__(self) -> str:
+        return str(self.args[0]) if self.args else ""
+
+
 def build_observer_from_config(config: dict[str, Any]) -> Callable[[ChangeLogEntry], None]:
-    """Instantiate an observer from a config dictionary."""
+    """Instantiate an observer from a config dictionary.
+
+    Raises:
+        ConfigKeyError: A ``KeyError`` subclass, for a missing ``type`` or a missing
+            option. The message names the observer type and the missing key.
+        ValueError: For an unknown ``type`` or a callable path without a dot.
+        ImportError: When a callable path names a module that cannot be imported.
+        AttributeError: When a callable path names a missing attribute.
+
+    """
 
     config = dict(config)
     options = config.get("options", {})
+    if "type" not in config:
+        raise ConfigKeyError("observer config has no 'type' key")
     kind = config["type"]
 
+    try:
+        return _build_kind(kind, config, options)
+    except KeyError as exc:
+        if isinstance(exc, ConfigKeyError):
+            raise
+        raise ConfigKeyError(
+            f"observer type {kind!r}: missing required key {exc.args[0]!r}"
+        ) from exc
+
+
+def _build_kind(
+    kind: Any, config: dict[str, Any], options: dict[str, Any]
+) -> Callable[[ChangeLogEntry], None]:
     if kind == "change_collector":
         return ChangeCollector(**options)
     if kind == "filtered":
@@ -197,9 +232,17 @@ def build_observer_from_config(config: dict[str, Any]) -> Callable[[ChangeLogEnt
 
 
 def _resolve_callable(path: str) -> Callable[..., Any]:
+    if "." not in path:
+        raise ValueError(f"callable path must look like 'module.attr', got {path!r}")
     module, attr = path.rsplit(".", 1)
-    mod = import_module(module)
-    resolved: Callable[..., Any] = getattr(mod, attr)
+    try:
+        mod = import_module(module)
+    except ImportError as exc:
+        raise type(exc)(f"cannot import {module!r} for callable {path!r}: {exc}") from exc
+    try:
+        resolved: Callable[..., Any] = getattr(mod, attr)
+    except AttributeError as exc:
+        raise AttributeError(f"module {module!r} has no attribute {attr!r}") from exc
     return resolved
 
 
@@ -214,13 +257,30 @@ class MetricsObserver:
         self.counter.labels(action=action).inc()
 
 
-def telemetry_observer(counter: Any | None = None) -> MetricsObserver:
-    """Return an observer that increments a Counter per action."""
+_default_counter: Any | None = None
+_default_counter_lock = threading.Lock()
 
+
+def telemetry_observer(counter: Any | None = None) -> MetricsObserver:
+    """Return an observer that increments a Counter per action.
+
+    With no ``counter``, every call shares one ``pydatatracker_changes`` counter created
+    on first use, so calling this twice does not register the metric twice. That needs the
+    third-party ``prometheus_client`` package, which this package does not install or
+    declare; install it yourself (``pip install prometheus-client``) or pass a counter.
+    """
+
+    global _default_counter
     if counter is None:
-        try:
-            from prometheus_client import Counter  # type: ignore
-        except ImportError as exc:  # pragma: no cover
-            raise RuntimeError("Install prometheus_client or pass an existing counter") from exc
-        counter = Counter("pydatatracker_changes", "Total changes", ["action"])
+        with _default_counter_lock:
+            if _default_counter is None:
+                try:
+                    from prometheus_client import Counter  # type: ignore
+                except ImportError as exc:
+                    raise RuntimeError(
+                        "prometheus_client is not installed (pydatatracker does not install it): "
+                        "run 'pip install prometheus-client' or pass an existing counter"
+                    ) from exc
+                _default_counter = Counter("pydatatracker_changes", "Total changes", ["action"])
+            counter = _default_counter
     return MetricsObserver(counter)

@@ -540,3 +540,22 @@ def test_tracked_dict_shared_child_relocates_to_first_remaining_key() -> None:
     assert tracked._tracking_child_tracked_items[child._tracking_uuid]["location"] == "b"
     child["s"] = 2
     assert _latest_change(tracked).extra["location"] == "b:s"
+
+
+def test_tracked_dict_pop_unhashable_on_empty_dict_matches_dict() -> None:
+    assert TrackedDict().pop([1], 7) == 7
+    with pytest.raises(KeyError):
+        TrackedDict().pop([1])
+    with pytest.raises(TypeError):
+        TrackedDict({"a": 1}).pop([1], 7)
+
+
+def test_tracked_dict_update_two_positionals_message_matches_dict() -> None:
+    with pytest.raises(TypeError) as expected:
+        {}.update({}, {})  # type: ignore[call-overload]
+    tracked = TrackedDict()
+    before = len(tracked.tracking_changes())
+    with pytest.raises(TypeError) as actual:
+        tracked.update({}, {})
+    assert str(actual.value) == str(expected.value)
+    assert len(tracked.tracking_changes()) == before

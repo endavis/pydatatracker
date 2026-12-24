@@ -1,4 +1,4 @@
-# Project: bastproxy
+# Project: pydatatracker
 # Filename: pydatatracker/__init__.py
 #
 # File Description: a "package" to manage records

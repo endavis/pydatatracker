@@ -20,7 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   recorded in #31 and #54, where `del` recorded nothing and ignored locks. Migration: call
   `unlock()` before deleting a locked attribute, and expect a `remove` entry in
   `tracking_changes()` for each delete.
-
+- `TrackedList.sort` takes `key` and `reverse` as keyword-only arguments, as `list.sort` does
+  (#228). Migration: write `tl.sort(key=f, reverse=True)`; `tl.sort(f)` and `tl.sort(f, True)`
+  now raise `TypeError`. When a key call or comparison raises, the list stays unchanged and no
+  entry is recorded; the builtin may leave the list partly sorted.
 - `TrackedAttr.lock(name)` and `unlock(name)` now raise `ValueError` for a name that is not
   monitored (neither declared in `_tracking_fields` nor added with
   `tracking_add_attribute_to_monitor`), instead of recording a lock that protected nothing. A
@@ -32,6 +35,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `build_observer_from_config` and `load_observers_from_json` errors name the observer type, the
+  missing key or bad callable path, and (for the loader) the entry's index. A missing key is a
+  `ConfigKeyError`, a `KeyError` subclass; the exception types are otherwise unchanged (#228).
+- `telemetry_observer()` with no argument reuses one `pydatatracker_changes` counter per process,
+  so a second call no longer fails on a duplicate Prometheus metric. `prometheus_client` is still
+  not declared or installed by this package; the error says to install it (#228).
+- `TrackedDict.pop(unhashable, default)` on an empty dict returns the default, `tl *= 1.5` and
+  `d.update(a, b)` raise the builtins' `TypeError` messages (#228).
 - A change now reaches a container's observers first, in priority order, and then its parents in
   link order. Before, a parent sat among the observers at priority 50, so an observer of the child
   with a priority above 50 ran after the parent saw the change; it now runs before it (#216).
@@ -47,6 +58,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Reading a capped history (`tracking_changes`, `changes_since`, `last_change`,
+  `tracking_get_formatted_updates`, `ChangeCollector`) no longer raises "deque mutated during
+  iteration" while another thread writes; the read retries a copy and takes no lock (#228).
 - `TrackedList` now takes the indexes `list` takes (#215). `__setitem__`, `__delitem__`, `insert`
   and `pop` accept objects with `__index__` (such as `numpy.int64`) and `bool`, and the recorded
   `location` is a plain `int`. A float index raises `TypeError` before anything is converted or
@@ -129,6 +143,9 @@ Migration notes for upgrading from 0.1.2:
 - **Observer failures** (#53): every observer now runs; one failure is re-raised as is, several
   as an `ExceptionGroup`. Use `except*` around mutations whose observers may fail, and do not
   retry — the mutation was already applied.
+- **`copy()` is an untracked read** (#66, ADR-0002). It records no change entry and no longer
+  raises when the container is locked. Code that relied on a `copy` entry in the history, or on
+  `RuntimeError` from a locked copy, must read the container or check the lock itself.
 - **Construction records only `init`** (#24). No per-item `update` entries; a parent no longer
   receives a child's construction entries when the child is assigned; child logs no longer start
   with `unlock`. Use the parent's add/update entry for the assignment as the creation record.
@@ -143,8 +160,7 @@ Migration notes for upgrading from 0.1.2:
 - Thread safety: each container tree shares one `RLock` held for the whole of each mutating
   call ([threading guide](docs/usage/threading.md), ADR-0001) (#65).
 - `copy.copy`, `copy.deepcopy` and `pickle` produce independent objects with a new id, fresh
-  history and no observers; `copy()` is now an untracked read that works when locked
-  (ADR-0002) (#66).
+  history and no observers (ADR-0002) (#66).
 - `tracking_add_observer(..., weak=True)` holds the observer weakly (#4).
 - Read-only `tracking_name` and `tracking_created` properties (#69).
 - `TrackedList.sort` and `reverse` record the permutation (#93).

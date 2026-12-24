@@ -1,9 +1,9 @@
-# Project: bastproxy
+# Project: pydatatracker
 # Filename: pydatatracker/types/_trackbase.py
 #
 # File Description: Holds the TrackBase class for tracking changes to objects.
 #
-# Docstrings last checked and updated: 12/19/2024
+# Docstrings last checked and updated: 12/24/2026
 #
 # By: Bast
 """Module for monitoring and managing data with tracking capabilities.
@@ -44,7 +44,6 @@ Classes:
 # Standard Library
 import copy
 import datetime
-import itertools
 import logging
 import threading
 import types
@@ -56,7 +55,7 @@ from typing import Any, ClassVar, Literal
 
 # 3rd Party
 # Project
-from ..utils.changelog import ChangeLogEntry, _new_id
+from ..utils.changelog import ChangeLogEntry, _new_id, _snapshot
 from ..utils.safe_repr import safe_repr
 from .actor import current_actor
 
@@ -1456,16 +1455,19 @@ class TrackBase:
             A list containing copies of the tracked change log entries.
 
         """
-        if most_recent is None or most_recent >= len(self._tracking_changes):
-            return list(self._tracking_changes)
-        if most_recent <= 0:
+        if most_recent is not None and most_recent <= 0:
             return []
-        skip = len(self._tracking_changes) - most_recent
-        return list(itertools.islice(self._tracking_changes, skip, None))
+        changes = _snapshot(self._tracking_changes)
+        if most_recent is None or most_recent >= len(changes):
+            return changes
+        return changes[-most_recent:]
 
     def last_change(self) -> ChangeLogEntry | None:
         """Return the most recent change or None if no changes exist."""
-        return self._tracking_changes[-1] if self._tracking_changes else None
+        try:
+            return self._tracking_changes[-1]
+        except IndexError:
+            return None
 
     def changes_since(
         self, since: datetime.datetime | ChangeLogEntry | None
@@ -1482,11 +1484,13 @@ class TrackBase:
 
         """
         if since is None:
-            return list(self._tracking_changes)
+            return _snapshot(self._tracking_changes)
         threshold = since.created_time if isinstance(since, ChangeLogEntry) else since
         if threshold.tzinfo is None:
             threshold = threshold.astimezone()
-        return [entry for entry in self._tracking_changes if entry.created_time >= threshold]
+        return [
+            entry for entry in _snapshot(self._tracking_changes) if entry.created_time >= threshold
+        ]
 
     def _tracking_notify_observers(self, change_log_entry: ChangeLogEntry) -> None:
         """Re-home, record and notify observers of a change entry.
