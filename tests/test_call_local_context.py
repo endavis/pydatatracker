@@ -75,8 +75,8 @@ def test_nested_mutator_on_same_object_keeps_each_context() -> None:
     d = Nesting()
     d["key"] = "outer"
     assert [_view(e) for e in d.tracking_changes()[1:]] == [
-        {"action": "add", "location": "inner", "value": "side", "method": "__setitem__"},
-        {"action": "add", "location": "key", "value": "outer", "method": "__setitem__"},
+        {"action": "add", "location": "inner", "value": "'side'", "method": "__setitem__"},
+        {"action": "add", "location": "key", "value": "'outer'", "method": "__setitem__"},
     ]
 
 
@@ -186,7 +186,7 @@ def test_unlinking_in_an_observer_keeps_other_threads_out_of_the_unfinished_call
         node._tracking_tree_lock = _WatchedLock("T2", t2_asked)  # type: ignore[assignment]
 
     def move_when_done(entry: ChangeLogEntry) -> None:
-        if entry.extra.get("value") != "done":
+        if entry.extra.get("value") != "'done'":
             return
         pending.remove(task)
         done.append(task)
@@ -220,7 +220,7 @@ def test_unlinking_in_an_observer_keeps_other_threads_out_of_the_unfinished_call
     assert problems == []
     assert dict(task) == {"status": "done", "sub": 5}
     assert [_view(e) for e in task.tracking_changes()[1:]] == [
-        {"action": "update", "location": "status", "value": "done", "method": "__setitem__"},
+        {"action": "update", "location": "status", "value": "'done'", "method": "__setitem__"},
         {"action": "update", "location": "sub", "value": "5", "method": "__setitem__"},
     ]
 

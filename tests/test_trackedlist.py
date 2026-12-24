@@ -422,7 +422,7 @@ def test_slice_delete_matches_plain_list_and_unlinks() -> None:
     nested = TrackedList([[1], [2]], tracking_auto_convert=True)
     child = nested[0]
     del nested[0:1]
-    assert _latest_change(nested).extra["action"] == "update"
+    assert _latest_change(nested).extra["action"] == "remove"
     assert _forwarded(nested, child, 3) == 0
 
 
@@ -535,7 +535,7 @@ def test_tracked_list_sort_with_tracked_children_updates_locations() -> None:
     assert [child["k"] for child in tracked] == [1, 2]
     changes = tracked.tracking_changes()
     assert len(changes) == before + 1
-    assert changes[-1].extra["action"] == "update"
+    assert changes[-1].extra["action"] == "reorder"
     assert _child_locations(tracked) == [0, 1]
 
 
@@ -552,7 +552,7 @@ def test_tracked_list_reverse_with_tracked_children_updates_locations() -> None:
     assert tracked[2] is first
     changes = tracked.tracking_changes()
     assert len(changes) == before + 1
-    assert changes[-1].extra["action"] == "update"
+    assert changes[-1].extra["action"] == "reorder"
     assert _child_locations(tracked) == [0, 1, 2]
     assert _stored_location(tracked, first) == 2
     assert _stored_location(tracked, second) == 1
@@ -856,7 +856,7 @@ def test_tracked_list_sort_records_permutation() -> None:
     tracked.sort()
     assert list(tracked) == ["a", "b", "c"]
     assert _perm(tracked) == ([1, 2, 0], "0,1,2")
-    assert _latest_change(tracked).extra["action"] == "update"
+    assert _latest_change(tracked).extra["action"] == "reorder"
 
 
 def test_tracked_list_sort_reverse_and_key_record_permutation() -> None:
@@ -938,6 +938,7 @@ def test_tracked_list_slice_assignment_records_new_values() -> None:
     assert _latest_change(tracked).extra == {
         "removed_items": "[1, 2]",
         "action": "update",
+        "old_value": "[1, 2]",
         "value": "[7, 8, 9]",
         "location": "slice(0, 2, None)",
         "method": "__setitem__",

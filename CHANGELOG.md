@@ -56,17 +56,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   call); one observer making any number of changes for one event is not limited. Past a limit the
   change and every earlier one stay stored and recorded at every parent, and no further observer
   is called. Migration: bound an observer that changes its own tree by a condition.
+- Every deletion now records `remove` with the removed value, and every recorded value is the
+  `repr` of the value, so `ast.literal_eval(entry.value)` gives back an equal value of the same
+  type (#223). Before, `del d[k]`, `d.pop(k)` and `del l[i]` were recorded as `update`, the string
+  `"1"` and the integer `1` were both `1`, and `None` and `"None"` were both `None`. A string is now
+  recorded with its quotes (`'done'`, not `done`). This applies to `value`, `old_value`,
+  `removed_items`, `data_pre_change`, `data_post_change`, `init_data`, `default` and
+  `return_value`; the other extras, `location` included, are unchanged. A text limit now counts the
+  quotes. Migration, by method:
+
+  | Method | Before | Now |
+  | :--- | :--- | :--- |
+  | `d.pop(k)`, `del d[k]`, `del l[i]` | `update`, the removed value | `remove`, the removed value |
+  | `del l[a:b]` | `update`, `value` the removed items | `remove`, `value` the removed items |
+  | `d.setdefault(k, v)` of a missing key | `update`, no `value` | `add`, `value` the stored default |
+  | `d.clear()`, `l.clear()` | `remove`, no `value` | `remove`, `path` `()`, `value` what was removed |
+  | `d.update(...)` that adds only new keys, `d \|= ...` | `update` | `add` |
+  | `d.update(...)` that replaces a key | `update` | `update`, plus `old_value` |
+  | `l.sort()`, `l.reverse()` | `update` | `reorder`, `value` the permutation text |
+  | any string value, such as `d["a"] = "x"` | `x` | `'x'` |
+  | `None` and the empty string | not shown by `format_data` | shown (`None`, `''`) |
+
+  Code that matched `action == "update"` to find deletions should match `"remove"`; code that
+  compared `value` with a string should compare with its `repr`, or parse it with
+  `ast.literal_eval`. `format_detailed()` and `tracking_get_formatted_updates()` show the
+  parsed value, so a string appears with its quotes.
 
 ### Added
 
 - `ChangeLogEntry` has typed `action`, `method`, `path`, `value` and `old_value`. `path` is a tuple
   of the real keys and indexes from the recording container down to the change, so key `1` and key
-  `"1"` differ; `extra` is unchanged. `FilteredObserver` takes `paths=` (a prefix match, a list in a
+  `"1"` differ; `extra` keeps its keys (the values change as the entry above says). `FilteredObserver` takes `paths=` (a prefix match, a list in a
   JSON config). `to_dict()` gains `path` and always serialises to JSON: a key such as `bytes`,
   `date` or `frozenset` is exported as `{"type", "repr"}` instead of raising from the write.
   Rendered values longer than `MAX_RENDERED_LENGTH` (100,000 characters) are cut and end in
   `...<truncated N more characters>`. See [What a change entry contains](docs/usage/change-entries.md)
   and ADR-0005 (#222).
+
+- `old_value` is set on an `update` that replaced a value: the old value of a key, index, slice
+  or attribute, and for `dict.update` a `dict` of the replaced values. A first assignment, an
+  assignment after `del`, an `add` and a `remove` have none (#223). A new action, `reorder`,
+  is recorded by `sort` and `reverse`. Rendering `old_value` costs one more `repr` per
+  overwrite; see the pull request for the measured cost.
+- `tests/test_entry_replay.py` replays the entries of a `TrackedDict`, `TrackedList` and
+  `TrackedAttr` into their contents, as the reference for a consumer (#223).
 
 ### Changed
 
@@ -111,6 +144,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `format_detailed()` and `tracking_get_formatted_updates()` no longer hide a value that is `None`
+  or an empty string, show `Location` whenever the entry has one, list `Old Value` after `Value`,
+  and show a text that cannot be parsed (a cut one) in lines of at most 80 characters (#223).
+- Copying an entry for a parent no longer renders or cuts its values a second time, so a cut text
+  keeps one marker (#223).
 - `copy.deepcopy` and `pickle` of a container in a cycle no longer raise `AttributeError` when the
   copy starts from the linked child; the copy keeps the original's links and counts (#242).
 - Every mutator, `TrackedAttr` assignment, `start monitoring` and `del obj.attr` now runs through

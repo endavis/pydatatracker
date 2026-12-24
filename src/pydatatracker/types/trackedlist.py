@@ -241,6 +241,7 @@ class TrackedList(TrackBase, list):
             ctx.setdefault("removed_items", []).append(old_item)
         ctx["_replaces"] = [(old_item, item)]
         ctx["action"] = "update"
+        ctx["old_value"] = replaced
         ctx["value"] = item
         ctx["location"] = index
 
@@ -282,6 +283,7 @@ class TrackedList(TrackBase, list):
         if len(old_items) == len(converted):
             ctx["_replaces"] = list(zip(old_items, converted, strict=True))
         ctx["action"] = "update"
+        ctx["old_value"] = replaced
         ctx["value"] = converted
         ctx["location"] = repr(index)
         ctx["path"] = ()
@@ -292,7 +294,7 @@ class TrackedList(TrackBase, list):
         """Delete an item or a slice from the tracked list.
 
         An int index deletes one item. A slice deletes every item it covers and is
-        recorded as a single ``update`` whose location is ``repr(index)``; the removed
+        recorded as a single ``remove`` whose location is ``repr(index)``; the removed
         items are unlinked. A slice that covers nothing records nothing.
 
         Args:
@@ -318,7 +320,7 @@ class TrackedList(TrackBase, list):
             for old in old_items:
                 self._tracking_release_child(old)
             ctx.setdefault("removed_items", []).extend(old_items)
-            ctx["action"] = "update"
+            ctx["action"] = "remove"
             ctx["value"] = old_items
             ctx["location"] = repr(index)
             ctx["path"] = ()
@@ -336,7 +338,7 @@ class TrackedList(TrackBase, list):
         self._tracking_release_child(old_item)
 
         ctx.setdefault("removed_items", []).append(old_item)
-        ctx["action"] = "update"
+        ctx["action"] = "remove"
         ctx["value"] = old_item
         ctx["location"] = index
 
@@ -635,6 +637,8 @@ class TrackedList(TrackBase, list):
             self._tracking_release_child(item)
 
         ctx["action"] = "remove"
+        ctx["value"] = old_items
+        ctx["path"] = ()
 
     def _tracking_apply_permutation(self, ctx: TrackingContext, order: "list[int]") -> None:
         """Reorder in place by ``order`` and record it; record nothing if no item moves."""
@@ -644,7 +648,7 @@ class TrackedList(TrackBase, list):
             return  # no-op: records nothing
         list.__setitem__(self, slice(None), reordered)
 
-        ctx["action"] = "update"
+        ctx["action"] = "reorder"
         ctx["value"] = order
         ctx["location"] = ",".join(str(i) for i in range(len(order)))
         ctx["path"] = ()
@@ -658,7 +662,7 @@ class TrackedList(TrackBase, list):
         with the action details. A child's index is found when asked, so nothing is
         updated here.
 
-        A real reorder records one ``update`` entry whose ``value`` is the permutation:
+        A real reorder records one ``reorder`` entry whose ``value`` is the permutation:
         the old indexes in their new order, so ``new = [old[i] for i in value]``, and whose
         ``location`` lists every index, e.g. ``"0,1,2"``. A sort that changes nothing
         records no entry.

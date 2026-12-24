@@ -272,7 +272,7 @@ def test_extra_content_is_unchanged_by_the_path() -> None:
     entry = _last(root)
     assert "path" not in entry.extra
     assert entry.extra["location"] == "c:k"
-    assert entry.extra["value"] == "v"
+    assert entry.extra["value"] == "'v'"
     assert entry.extra["action"] == "add"
 
 
@@ -569,14 +569,14 @@ def test_a_long_string_is_cut_too(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(changelog, "MAX_RENDERED_LENGTH", 12)
     tracked = TrackedDict()
     tracked["k"] = "x" * 25
-    assert _last(tracked).value == "x" * 12 + "...<truncated 13 more characters>"
+    assert _last(tracked).value == "'" + "x" * 11 + "...<truncated 15 more characters>"
 
 
 def test_a_value_at_the_limit_is_not_cut(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(changelog, "MAX_RENDERED_LENGTH", 12)
     tracked = TrackedDict()
-    tracked["k"] = "x" * 12
-    assert _last(tracked).value == "x" * 12
+    tracked["k"] = "x" * 10
+    assert _last(tracked).value == repr("x" * 10)
     assert _last(tracked).truncated is False
 
 
@@ -584,7 +584,7 @@ def test_the_limit_can_be_turned_off(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(changelog, "MAX_RENDERED_LENGTH", None)
     tracked = TrackedDict()
     tracked["k"] = "x" * 200_000
-    assert len(_last(tracked).value or "") == 200_000
+    assert len(_last(tracked).value or "") == 200_002
 
 
 def test_a_cut_value_does_not_parse_as_a_literal(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -604,7 +604,7 @@ def test_a_forwarded_entry_keeps_the_mark(monkeypatch: pytest.MonkeyPatch) -> No
     root["c"]["k"] = "y" * 30
     entry = _last(root)
     assert entry.truncated is True
-    assert entry.value == "y" * 12 + "...<truncated 18 more characters>"
+    assert entry.value == "'" + "y" * 11 + "...<truncated 20 more characters>"
 
 
 def test_a_long_location_text_is_cut_but_the_path_keeps_the_keys(
@@ -688,3 +688,163 @@ def test_nan_key_path_uses_identity_like_a_dict() -> None:
     tracked[nan] = 1
     assert _last(tracked).path[0] is nan
     assert math.isnan(_last(tracked).path[0])
+
+
+# -- rendering of values, snapshots and copies --------------------------------------------
+
+
+def _entry(**kwargs: Any) -> ChangeLogEntry:  # noqa: ANN401  # any entry field
+    return ChangeLogEntry("obj", capture_stack=False, actor="tester", **kwargs)
+
+
+def test_a_string_given_to_create_change_is_quoted() -> None:
+    tracked = TrackedDict()
+    tracked.tracking_create_change(action="add", value="x", old_value=None)
+    entry = _last(tracked)
+    assert entry.value == "'x'"
+    assert entry.old_value == "None"
+
+
+def test_a_name_field_keeps_its_text() -> None:
+    entry = _entry(action="add", note="plain", flag=True, location="loc")
+    assert entry.extra["note"] == "plain"
+    assert entry.extra["flag"] == "True"
+    assert entry.extra["location"] == "loc"
+
+
+def test_a_forwarded_string_is_quoted_once_through_two_ancestors() -> None:
+    root = TrackedDict(tracking_auto_convert=True)
+    root["a"] = {"b": {}}
+    root["a"]["b"]["k"] = "v"
+    entry = _last(root)
+    assert entry.path == ("a", "b", "k")
+    assert entry.value == "'v'"
+
+
+def test_a_rendered_text_is_kept_as_a_plain_str() -> None:
+    entry = _entry(action="init", init_data=changelog.Rendered("{'a': 1}"))
+    assert entry.extra["init_data"] == "{'a': 1}"
+    assert type(entry.extra["init_data"]) is str
+
+
+def test_a_rendered_text_is_still_cut(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(changelog, "MAX_RENDERED_LENGTH", 10)
+    entry = _entry(action="init", init_data=changelog.Rendered("x" * 25))
+    assert entry.extra["init_data"] == "x" * 10 + "...<truncated 15 more characters>"
+    assert entry.truncated is True
+
+
+def test_snapshots_and_init_data_are_rendered_once() -> None:
+    tracked = TrackedDict({"s": "a"}, tracking_capture_snapshots=True)
+    assert tracked.tracking_changes()[0].extra["init_data"] == "{'s': 'a'}"
+    tracked["t"] = "b"
+    entry = _last(tracked)
+    assert entry.extra["data_pre_change"] == "{'s': 'a'}"
+    assert entry.extra["data_post_change"] == "{'s': 'a', 't': 'b'}"
+    plain = TrackedList(["a"], tracking_capture_snapshots=True)
+    plain.append("b")
+    assert _last(plain).extra["data_post_change"] == "['a', 'b']"
+
+
+def test_an_overridden_init_data_is_not_rendered_again() -> None:
+    class Custom(TrackedDict):
+        def _tracking_init_data(self) -> str:
+            return "custom text"
+
+    assert Custom().tracking_changes()[0].extra["init_data"] == "custom text"
+
+
+def test_attribute_snapshots_are_rendered_by_the_entry() -> None:
+    class Holder(TrackedAttr):
+        _tracking_fields = ("name",)
+
+    holder = Holder()
+    holder.name = "a"
+    holder.name = "b"
+    entry = _last(holder)
+    assert entry.extra["data_pre_change"] == "'a'"
+    assert entry.extra["data_post_change"] == "'b'"
+
+
+def test_a_cut_value_is_identical_in_a_forwarded_copy(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(changelog, "MAX_RENDERED_LENGTH", 12)
+    entry = _entry(action="add", value="y" * 30, path=("k",))
+    copied = entry.copy("TrackedDict", "other")
+    assert copied.extra["value"] == entry.extra["value"]
+    assert copied.truncated is True
+
+
+def test_a_copy_has_the_attributes_of_a_built_entry() -> None:
+    entry = _entry(action="add", value=1, path=("k",))
+    entry.tree = [{"type": "TrackedDict", "uuid": "t"}]
+    copied = entry.copy("TrackedList", "other")
+    built = _entry(action="add", value=1, path=("k",))
+    assert set(vars(copied)) == set(vars(built))
+    assert copied.uuid != entry.uuid
+    assert copied.tracked_item_uuid == "other"
+    assert copied.extra["type"] == "TrackedList"
+    assert (copied.path, copied.actor, copied.created_time) == (
+        entry.path,
+        entry.actor,
+        entry.created_time,
+    )
+    assert copied.tree == entry.tree
+    assert copied.tree is not entry.tree
+
+
+def test_an_old_value_whose_repr_raises_makes_one_entry() -> None:
+    tracked = TrackedDict({"k": _RaisingRepr()})
+    tracked["k"] = 1
+    entries = tracked.tracking_changes()
+    assert len(entries) == 2
+    assert entries[-1].old_value == "<unrepresentable _RaisingRepr: RuntimeError>"
+
+
+def test_format_data_shows_none_and_empty_values() -> None:
+    entry = _entry(action="add", value=None, old_value="")
+    assert entry.format_data("value", 10) == ["Value             : None"]
+    assert entry.format_data("old_value", 10) == ["Old Value         : ''"]
+    assert _entry(action="add", value="s").format_data("value", 10) == ["Value             : 's'"]
+
+
+def test_format_data_skips_a_missing_data_field() -> None:
+    assert _entry(action="add").format_data("value", 10) == []
+    assert _entry(action="add").format_data("location", 10) == []
+
+
+def test_old_value_is_listed_after_value() -> None:
+    lines = _entry(action="update", value=2, old_value=1).format_detailed()
+    names = [line.split(":")[0].strip() for line in lines]
+    assert names.index("Old Value") == names.index("Value") + 1
+
+
+@pytest.mark.parametrize(
+    ("location", "text"),
+    [("0,1,2", "0,1,2"), ("", ""), (None, "None"), (3, "3"), ("k", "k")],
+)
+def test_format_data_shows_every_location(location: Any, text: str) -> None:  # noqa: ANN401  # any key
+    assert _entry(action="add", location=location).format_data("location", 10) == [
+        f"Location          : {text}"
+    ]
+
+
+def test_a_value_that_does_not_parse_respects_the_line_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(changelog, "MAX_RENDERED_LENGTH", 400)
+    entry = _entry(action="add", value=list(range(1000)))
+    assert entry.truncated is True
+    lines = entry.format_data("value", 3)
+    assert len(lines) == 4
+    assert lines[0].startswith("Value             : [0, 1, 2")
+    assert lines[-1] == "                  : ..."
+    assert all(len(line) <= 17 + 3 + 80 for line in lines)
+    assert _entry(action="add", value=list(range(1000))).format_data("value", 3)[-1].endswith("...")
+
+
+def test_an_unparseable_multiline_text_is_shown_line_by_line() -> None:
+    entry = _entry(action="init", init_data=changelog.Rendered("first\nsecond"))
+    assert entry.format_data("init_data", 10) == [
+        "Init Data         : first",
+        "                  : second",
+    ]

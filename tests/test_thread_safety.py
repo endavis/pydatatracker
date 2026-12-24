@@ -109,7 +109,7 @@ def test_dict_concurrent_mutation_records_every_change_exactly() -> None:
     assert _counts(d) == {
         ("init", None): 1,
         ("add", "__setitem__"): THREADS * ROUNDS,
-        ("update", "pop"): THREADS * ROUNDS,
+        ("remove", "pop"): THREADS * ROUNDS,
     }
 
 
@@ -206,11 +206,11 @@ def test_parent_child_forwarding_is_exact_under_concurrency() -> None:
     assert len(own) == per_group * ROUNDS * 2
     assert Counter(e.extra["action"] for e in forwarded) == {
         "add": per_group * ROUNDS,
-        "update": per_group * ROUNDS,
+        "remove": per_group * ROUNDS,
     }
     assert Counter(e.extra["action"] for e in own) == {
         "add": per_group * ROUNDS,
-        "update": per_group * ROUNDS,
+        "remove": per_group * ROUNDS,
     }
 
 

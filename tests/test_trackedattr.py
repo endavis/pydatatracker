@@ -35,8 +35,8 @@ def test_tracked_attr_records_attribute_update() -> None:
     change = _latest_change(sample)
     assert change.extra["action"] == "update"
     assert change.extra["location"] == "name"
-    assert change.extra["data_pre_change"] == "alpha"
-    assert change.extra["data_post_change"] == "beta"
+    assert change.extra["data_pre_change"] == "'alpha'"
+    assert change.extra["data_post_change"] == "'beta'"
 
 
 def test_tracked_attr_lock_blocks_mutation() -> None:
@@ -827,7 +827,7 @@ def test_attr_unset_marker_string_is_a_real_value() -> None:
     obj.a = "later"
 
     assert len(obj.tracking_changes()) == before + 1
-    assert _latest_change(obj).extra["data_pre_change"] == "#!NotSet"
+    assert _latest_change(obj).extra["data_pre_change"] == "'#!NotSet'"
     assert obj.tracking_get_original_value("a") == 1
 
 
@@ -968,6 +968,7 @@ def test_attr_update_entry_fields_are_exact() -> None:
         "method": "__setattr__",
         "location": "other",
         "value": "7",
+        "old_value": "0",
         "attribute_locked": "False",
         "data_pre_change": "0",
         "data_post_change": "7",

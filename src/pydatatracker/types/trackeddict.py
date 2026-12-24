@@ -227,7 +227,7 @@ class TrackedDict(TrackBase, dict):
 
         if old_item is not None:
             ctx.setdefault("removed_items", []).append(old_item)
-        ctx["action"] = "update"
+        ctx["action"] = "remove"
         ctx["value"] = old_item
         ctx["location"] = key
 
@@ -272,6 +272,8 @@ class TrackedDict(TrackBase, dict):
 
         if action == "update":
             ctx["_replaces"] = [(old_item, value)]
+            if replaced is not _MISSING:
+                ctx["old_value"] = replaced
         ctx["action"] = action
         ctx["value"] = value
         ctx["location"] = key
@@ -315,7 +317,7 @@ class TrackedDict(TrackBase, dict):
         ctx.setdefault("removed_items", []).append(value)
         ctx["value"] = value
 
-        ctx["action"] = "update"
+        ctx["action"] = "remove"
         ctx["location"] = key
         return value
 
@@ -384,6 +386,7 @@ class TrackedDict(TrackBase, dict):
             raise TypeError(f"update expected at most 1 argument, got {len(args)}")
         removed_items: list[Hashable] = []
         replaced: list[Any] = []
+        old_values: dict[Hashable, Any] = {}
         pairs: list[tuple[Any, Any]] = []
         all_existing = True
         transformed_data: dict[Hashable, Any] = {}
@@ -395,6 +398,7 @@ class TrackedDict(TrackBase, dict):
             if key in self:
                 old = dict.__getitem__(self, key)
                 replaced.append(old)
+                old_values[key] = old
                 pairs.append((old, converted))
                 if old is not converted:
                     removed_items.append(old)
@@ -407,7 +411,10 @@ class TrackedDict(TrackBase, dict):
 
         if all_existing:
             ctx["_replaces"] = pairs
-        ctx["action"] = "update"
+        # Only new keys is an add; any replaced value makes the call an update.
+        ctx["action"] = "update" if replaced else "add"
+        if replaced:
+            ctx["old_value"] = old_values
         ctx["removed_items"] = removed_items
         ctx["value"] = transformed_data
         ctx["path"] = ()
@@ -454,8 +461,9 @@ class TrackedDict(TrackBase, dict):
             self._tracking_release_child(converted_default)
             return default  # the hook stored the key: nothing was set here, records nothing
 
-        ctx["action"] = "update"
+        ctx["action"] = "add"
         ctx["location"] = key
+        ctx["value"] = default
         ctx["default"] = original_default
         ctx["return_value"] = default
         return default
@@ -481,6 +489,8 @@ class TrackedDict(TrackBase, dict):
         if not dict.__len__(self):
             return  # no-op: records nothing
         old_items = list(dict.values(self))
+        ctx["value"] = dict(dict.items(self))
+        ctx["path"] = ()
         for item in old_items:
             ctx.setdefault("removed_items", []).append(item)
 

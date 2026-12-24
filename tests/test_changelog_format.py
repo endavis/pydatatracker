@@ -62,8 +62,8 @@ _TOP = [
     "Value             : ['line-00',",
     *[f"                  :  'line-{i:02d}'," for i in range(1, 10)],
     "                  : ...",
-    "Data Pre Change   : before",
-    "Data Post Change  : after",
+    "Data Pre Change   : 'before'",
+    "Data Post Change  : 'after'",
     "Removed Items     : ['gone']",
 ]
 _TREE = [

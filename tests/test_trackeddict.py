@@ -23,7 +23,7 @@ def test_tracked_dict_pop_logs_removed_items() -> None:
 
     change = _latest_change(tracked)
     assert result == "pending"
-    assert change.extra["action"] == "update"
+    assert change.extra["action"] == "remove"
     assert change.extra["location"] == "status"
     assert "pending" in change.extra["removed_items"]
 
@@ -38,7 +38,7 @@ def test_tracked_dict_setitem_child_updates_forward_to_parent() -> None:
 
     change = _latest_change(parent)
     assert change.extra["location"] == "child:state"
-    assert change.extra["value"] == "final"
+    assert change.extra["value"] == "'final'"
     assert len(parent.tracking_changes()) == before + 1
 
 
@@ -53,7 +53,7 @@ def test_tracked_dict_child_tracks_its_own_updates() -> None:
     change = _latest_change(child)
     assert change.extra["action"] == "update"
     assert change.extra["location"] == "state"
-    assert change.extra["value"] == "final"
+    assert change.extra["value"] == "'final'"
 
 
 def test_tracked_dict_setdefault_records_default_and_return() -> None:
@@ -64,7 +64,7 @@ def test_tracked_dict_setdefault_records_default_and_return() -> None:
 
     change = _latest_change(tracked)
     assert returned == 2
-    assert change.extra["action"] == "update"
+    assert change.extra["action"] == "add"
     assert change.extra["location"] == "b"
     assert change.extra["default"] == "2"
     assert change.extra["return_value"] == "2"
@@ -347,7 +347,7 @@ def test_dict_ior_records_one_update_and_returns_self() -> None:
     assert tracked is same
     assert dict(tracked) == {"a": 1, "b": 2}
     assert len(tracked.tracking_changes()) == before + 1
-    assert _latest_change(tracked).extra["action"] == "update"
+    assert _latest_change(tracked).extra["action"] == "add"
 
 
 def test_dict_ior_accepts_pairs_and_links_children() -> None:
@@ -445,7 +445,7 @@ def test_tracked_dict_pop_present_key_with_default_removes_and_logs() -> None:
     assert tracked.pop("a", 99) == 1
 
     change = _latest_change(tracked)
-    assert change.extra["action"] == "update"
+    assert change.extra["action"] == "remove"
     assert change.extra["location"] == "a"
     assert change.extra["removed_items"] == "[1]"
     assert "a" not in tracked
