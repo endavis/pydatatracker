@@ -55,7 +55,7 @@ from typing import Any, ClassVar, Literal
 
 # 3rd Party
 # Project
-from ..utils.changelog import ChangeLogEntry, Rendered, _new_id, _snapshot
+from ..utils.changelog import ChangeLogEntry, Rendered, _new_id, _snapshot, _tree_item
 from ..utils.safe_repr import safe_repr
 from .actor import current_actor
 
@@ -704,10 +704,13 @@ class _Delivery:
     every ancestor too, and ``run`` also calls the observers. Each step happens once.
     """
 
-    __slots__ = ("depth", "entry", "forwards", "node", "received")
+    __slots__ = ("depth", "entry", "forwards", "node", "received", "skip")
 
-    def __init__(self, node: Any, entry: ChangeLogEntry, depth: int = 0) -> None:
+    def __init__(self, node: Any, entry: ChangeLogEntry, depth: int = 0, skip: Any = None) -> None:
         self.depth = depth
+        # Ids of the nodes that record their own entry for this call and so get no view of
+        # this one (a ``lock()`` of a subtree), or True to forward to no parent.
+        self.skip = skip
         self.node = node
         self.entry: ChangeLogEntry | None = entry
         self.received = False
@@ -727,9 +730,14 @@ class _Delivery:
             if entry is None or not self.node._tracking_parents:
                 self.forwards = []
                 return self.forwards
+            skip = self.skip
+            if skip is True:
+                self.forwards = []
+                return self.forwards
             self.forwards = [
-                _Delivery(parent, entry, self.depth)
+                _Delivery(parent, entry, self.depth, skip)
                 for _uuid, parent in self.node._tracking_parent_items()
+                if skip is None or id(parent) not in skip
             ]
         return self.forwards
 
@@ -788,7 +796,7 @@ class _ChangeScope:
         _calls.scopes.append(self)
         return self
 
-    def add(self, node: Any, entry: ChangeLogEntry, settle: bool = True) -> None:
+    def add(self, node: Any, entry: ChangeLogEntry, settle: bool = True, skip: Any = None) -> None:
         """Record ``entry`` at ``node`` and queue its notification.
 
         Histories stay in the order the changes happened: before a new entry is
@@ -800,6 +808,7 @@ class _ChangeScope:
             node: The node the entry belongs to.
             entry: The entry, already built.
             settle: Record the entry at the ancestors now.
+            skip: Ids of the nodes that get no view of the entry, or True for no parent.
 
         """
         current = self.current
@@ -809,7 +818,7 @@ class _ChangeScope:
             depth = current.depth + 1
         if self.queue:
             self.queue[-1].settle()
-        delivery = _Delivery(node, entry, depth)
+        delivery = _Delivery(node, entry, depth, skip)
         if depth > 1:
             self.reactions += 1
         if depth > MAX_OBSERVER_CHAIN or self.reactions > MAX_OBSERVER_REACTIONS:
@@ -1049,6 +1058,7 @@ _TRACKING_RUNTIME_KEYS: frozenset[str] = frozenset(
         "_tracking_child_tracked_items",
         "_tracking_parents",
         "_tracking_unlinked_counts",
+        "_tracking_site",
     }
 )
 """Instance attributes that are runtime identity and history, never copied or pickled."""
@@ -1235,6 +1245,12 @@ class TrackBase:
         # One group per tree: a root owns one, linking merges it with the child's.
         self._tracking_group: _LockGroup = _LockGroup()
         self._tracking_uuid = _new_id()
+        # What an entry needs to describe this node in a tree: type, subscript flag, delimiter.
+        self._tracking_site: tuple[str, bool, str] = (
+            type(self)._tracking_kind,
+            type(self)._tracking_subscript_locations,
+            self._tracking_delimiter,
+        )
         self._tracking_observers: dict[int, list[_ObserverRef]] = {}
         # The same entries keyed by ``_observer_key``, so a duplicate is a lookup.
         self._tracking_observer_index: dict[tuple[Any, ...], list[_ObserverRef]] = {}
@@ -2169,9 +2185,10 @@ class TrackBase:
     def _tracking_receive_change(self, change_log_entry: ChangeLogEntry) -> ChangeLogEntry | None:
         """Re-home and record a change entry at this node; run no observer.
 
-        An entry that came from a linked child is first copied and re-homed under this
+        An entry that came from a linked child is first replaced by a view of it under this
         object: the child's location is added to the tree, prefixed to
-        ``extra["location"]`` and put in front of ``path``. An entry from a source that is neither
+        ``extra["location"]`` and put in front of ``path``; the entry itself is shared, not
+        copied. An entry from a source that is neither
         this object nor a current child is dropped: nothing is recorded. The (possibly re-homed)
         entry is then recorded here, which is a no-op for an entry this object created itself.
 
@@ -2183,24 +2200,17 @@ class TrackBase:
 
         """
         if change_log_entry.tracked_item_uuid != self._tracking_uuid:
-            if change_log_entry.tracked_item_uuid not in self._tracking_child_tracked_items:
+            child = self._tracking_child_tracked_items.get(change_log_entry.tracked_item_uuid)
+            if child is None:
                 # The source is no longer a child of this object, for example an observer
                 # unlinked it first: record nothing.
                 return None
-            child = self._tracking_child_tracked_items[change_log_entry.tracked_item_uuid]
-            location = self._tracking_child_location(child)
-            new_change = change_log_entry.copy(change_log_entry.extra["type"], self._tracking_uuid)
-            new_change.path = (location, *change_log_entry.path)
-            new_change.add_to_tree(self._tracking_format_tree_location(location))
-            text = location if type(location) is str else _location_text(location)
-            if "location" in new_change.extra:
-                below = new_change.extra["location"]
-                if type(below) is not str:
-                    below = _location_text(below)
-                new_change.extra["location"] = f"{text}{child['item']._tracking_delimiter}{below}"
-            else:
-                new_change.extra["location"] = text
-            change_log_entry = new_change
+            change_log_entry = change_log_entry._view(
+                self._tracking_uuid,
+                self._tracking_child_location(child),
+                child["item"]._tracking_delimiter,
+                self._tracking_site,
+            )
 
         self._tracking_record_change(change_log_entry)
         return change_log_entry
@@ -2248,7 +2258,7 @@ class TrackBase:
             return
         note = (
             f"raised by an observer of change entry {change_log_entry.uuid} "
-            f"(action={change_log_entry.extra.get('action')}); the mutation and the "
+            f"(action={change_log_entry.action}); the mutation and the "
             "entry were already committed, so do not retry"
         )
         for failure in failures:
@@ -2274,7 +2284,7 @@ class TrackBase:
         with _TreeLockHold(self):
             self._tracking_create_change_locked(**kwargs)
 
-    def _tracking_create_change_locked(self, **kwargs: Any) -> None:
+    def _tracking_create_change_locked(self, _skip: Any = None, **kwargs: Any) -> None:
         """Create a change log entry, record it and notify; the caller must hold the tree lock.
 
         The entry is built by ``_tracking_build_change`` and delivered through the open
@@ -2282,12 +2292,19 @@ class TrackBase:
         run after the call that is changing the tree has made all of its changes.
 
         Args:
+            _skip: Ids of the nodes that record their own entry for the same call and so
+                get no view of this one, or True when no parent gets one.
             **kwargs: Additional keyword arguments to include in the change log entry.
 
         """
         own = _ChangeScope(self)
         with own as scope:
-            scope.add(self, self._tracking_build_change(**kwargs), settle=scope is not own)
+            scope.add(
+                self,
+                self._tracking_build_change(**kwargs),
+                settle=scope is not own,
+                skip=_skip,
+            )
 
     def _tracking_build_change(self, **kwargs: Any) -> ChangeLogEntry:
         """Build a change log entry for this object without recording it.
@@ -2300,30 +2317,23 @@ class TrackBase:
             **kwargs: Additional keyword arguments to include in the change log entry.
 
         Returns:
-            The new entry, with this object's place in the tree added.
+            The new entry; its tree starts with this object's place.
 
         """
+        site = self._tracking_site
         if "locked" not in kwargs:
-            kwargs["locked"] = self._tracking_locked
+            kwargs["locked"] = "True" if self._tracking_locked else "False"
         if "type" not in kwargs:
-            kwargs["type"] = self._tracking_is_trackable(self)
+            kwargs["type"] = site[0]
         if "actor" not in kwargs:
             kwargs["actor"] = current_actor.get()
         # The real key or index of a single-place change; a call that changes several
         # places (or the container as a whole) passes its own ``path``.
-        path = kwargs.pop("path", None)
-        if path is None:
-            path = (kwargs["location"],) if "location" in kwargs else ()
-        change_log_entry = ChangeLogEntry(
-            self._tracking_uuid,
-            capture_stack=self._tracking_capture_stack,
-            path=path,
-            **kwargs,
+        if "path" not in kwargs or kwargs["path"] is None:
+            kwargs["path"] = (kwargs["location"],) if "location" in kwargs else ()
+        return ChangeLogEntry._create(
+            self._tracking_uuid, self._tracking_capture_stack, kwargs, site
         )
-        change_log_entry.add_to_tree(
-            self._tracking_format_tree_location(change_log_entry.extra.get("location", None))
-        )
-        return change_log_entry
 
     def _tracking_record_change(self, change_log_entry: ChangeLogEntry) -> bool:
         """Append an entry to the change history unless it is already recorded.
@@ -2370,18 +2380,7 @@ class TrackBase:
             tracked object.
 
         """
-        if location is None:
-            return {"type": self._tracking_is_trackable(self), "uuid": self._tracking_uuid}
-        formatted = (
-            f"[{safe_repr(location)}]"
-            if self._tracking_subscript_locations
-            else f"{self._tracking_delimiter}{location}"
-        )
-        return {
-            "type": self._tracking_is_trackable(self),
-            "uuid": self._tracking_uuid,
-            "location": formatted,
-        }
+        return dict(_tree_item(self._tracking_site, self._tracking_uuid, location))
 
     def _tracking_tree_children(self) -> Iterator[tuple[str, Any, bool]]:
         """Yield the ``(label, value, is_last)`` rows of this object's uuid tree.
@@ -2459,6 +2458,11 @@ class TrackBase:
         to its data. It also locks all child tracked items, ensuring that
         their values cannot be changed.
 
+        Every locked node records one ``lock`` entry in its own history. The entry of a
+        locked node does not reach a parent this call also locks, so a history holds one
+        entry for the call, not one per locked descendant; the parents above the node
+        you called it on get one view of its entry.
+
         Args:
             None
 
@@ -2488,7 +2492,7 @@ class TrackBase:
             pending.extend(
                 self._tracking_child_tracked_items[key]["item"]._tracking_lock_flags(seen)
             )
-        pending.append(partial(self._tracking_create_change_locked, action="lock"))
+        pending.append(partial(self._tracking_create_change_locked, action="lock", _skip=seen))
         return pending
 
     def unlock(self) -> None:
@@ -2497,7 +2501,8 @@ class TrackBase:
         This method sets the instance to an unlocked state, allowing modifications
         to its data. It also unlocks all child tracked items that no other parent
         still locks, ensuring that their values can be changed. Every flag is
-        cleared and every entry recorded before an observer failure is raised.
+        cleared and every entry recorded before an observer failure is raised. Entries are
+        recorded as ``lock()`` does: one ``unlock`` entry per history for the call.
 
         ``lock()`` protects the whole tree, so an item cannot be unlocked on its own
         while a parent locks it. Unlock the parent instead; an item with several
@@ -2549,7 +2554,7 @@ class TrackBase:
             child = self._tracking_child_tracked_items[key]["item"]
             if not child._tracking_any_parent_locks():
                 pending.extend(child._tracking_unlock_flags(seen))
-        pending.append(partial(self._tracking_create_change_locked, action="unlock"))
+        pending.append(partial(self._tracking_create_change_locked, action="unlock", _skip=seen))
         return pending
 
     def tracking_get_formatted_updates(self) -> list[str]:

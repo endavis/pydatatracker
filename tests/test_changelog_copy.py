@@ -21,8 +21,9 @@ def test_copy_does_not_capture_stack() -> None:
 
 
 def test_copy_preserves_stack_actor_and_tree() -> None:
-    original = ChangeLogEntry("item", type="update", capture_stack=True)
-    original.tree = ["x"]
+    original = ChangeLogEntry("item", type="update", capture_stack=True).replace(
+        tree=[{"type": "TrackedDict", "uuid": "x"}]
+    )
     assert original.stack
     clone = original.copy("other", "uuid2")
     assert clone.stack == original.stack

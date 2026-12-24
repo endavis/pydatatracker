@@ -202,10 +202,17 @@ def test_whole_object_lock_and_unlock_paths() -> None:
 def test_lock_of_a_child_reaches_the_parent_with_the_child_key() -> None:
     root = TrackedDict(tracking_auto_convert=True)
     root["c"] = {"d": 1}
+    root["c"].lock()
+    assert [e.path for e in root.tracking_changes() if e.action == "lock"] == [("c",)]
+
+
+def test_lock_of_a_subtree_gives_the_parent_one_entry_with_no_child_key() -> None:
+    root = TrackedDict(tracking_auto_convert=True)
+    root["c"] = {"d": {"e": 1}}
     root.lock()
-    paths = [e.path for e in root.tracking_changes() if e.action == "lock"]
-    assert ("c",) in paths
-    assert () in paths
+    assert [e.path for e in root.tracking_changes() if e.action == "lock"] == [()]
+    assert [e.path for e in root["c"].tracking_changes() if e.action == "lock"] == [()]
+    assert [e.path for e in root["c"]["d"].tracking_changes() if e.action == "lock"] == [()]
 
 
 # --- forwarded paths -------------------------------------------------------------------
@@ -693,6 +700,10 @@ def test_nan_key_path_uses_identity_like_a_dict() -> None:
 # -- rendering of values, snapshots and copies --------------------------------------------
 
 
+def _attribute_names(entry: ChangeLogEntry) -> set[str]:
+    return {name for name in ChangeLogEntry.__slots__ if name[0] != "_" and hasattr(entry, name)}
+
+
 def _entry(**kwargs: Any) -> ChangeLogEntry:  # noqa: ANN401  # any entry field
     return ChangeLogEntry("obj", capture_stack=False, actor="tester", **kwargs)
 
@@ -775,11 +786,12 @@ def test_a_cut_value_is_identical_in_a_forwarded_copy(monkeypatch: pytest.Monkey
 
 
 def test_a_copy_has_the_attributes_of_a_built_entry() -> None:
-    entry = _entry(action="add", value=1, path=("k",))
-    entry.tree = [{"type": "TrackedDict", "uuid": "t"}]
+    entry = _entry(action="add", value=1, path=("k",)).replace(
+        tree=[{"type": "TrackedDict", "uuid": "t"}]
+    )
     copied = entry.copy("TrackedList", "other")
     built = _entry(action="add", value=1, path=("k",))
-    assert set(vars(copied)) == set(vars(built))
+    assert _attribute_names(copied) == _attribute_names(built)
     assert copied.uuid != entry.uuid
     assert copied.tracked_item_uuid == "other"
     assert copied.extra["type"] == "TrackedList"
@@ -789,7 +801,6 @@ def test_a_copy_has_the_attributes_of_a_built_entry() -> None:
         entry.created_time,
     )
     assert copied.tree == entry.tree
-    assert copied.tree is not entry.tree
 
 
 def test_an_old_value_whose_repr_raises_makes_one_entry() -> None:

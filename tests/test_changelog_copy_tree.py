@@ -1,26 +1,34 @@
-"""Regression tests: ChangeLogEntry.copy must not share its tree or stack (#52)."""
+"""Tests: the tree and stack of an entry and of its copies cannot be changed (#52, #224)."""
+
+import pytest
 
 from pydatatracker import TrackedDict
 from pydatatracker.utils.changelog import ChangeLogEntry
 
 
-def test_copy_does_not_share_tree() -> None:
-    entry = ChangeLogEntry("uuid-1", capture_stack=False, type="set")
-    entry.tree.append("a")
+def test_copy_keeps_the_tree_and_it_cannot_be_changed() -> None:
+    entry = ChangeLogEntry("uuid-1", capture_stack=False, type="set").replace(
+        tree=[{"type": "TrackedDict", "uuid": "a"}]
+    )
     copied = entry.copy("set", "uuid-2")
-    assert copied.tree == ["a"]
-    assert copied.tree is not entry.tree
-    copied.tree.append("b")
-    assert entry.tree == ["a"]
+    assert copied.tree == [{"type": "TrackedDict", "uuid": "a"}]
+    with pytest.raises(AttributeError):
+        copied.tree.append("b")  # type: ignore[attr-defined]
+    with pytest.raises(TypeError):
+        copied.tree[0]["uuid"] = "b"
+    with pytest.raises(AttributeError):
+        copied.tree = []  # type: ignore[assignment]
+    assert entry.tree == [{"type": "TrackedDict", "uuid": "a"}]
 
 
-def test_copy_does_not_share_stack() -> None:
-    entry = ChangeLogEntry("uuid-1", capture_stack=False, type="set")
-    entry.stack = ["frame1"]
+def test_copy_keeps_the_stack_and_it_cannot_be_changed() -> None:
+    entry = ChangeLogEntry("uuid-1", capture_stack=False, type="set").replace(stack=["frame1"])
     copied = entry.copy("set", "uuid-2")
     assert copied.stack == ["frame1"]
-    assert copied.stack is not entry.stack
-    copied.stack.append("frame2")
+    with pytest.raises(AttributeError):
+        copied.stack.append("frame2")  # type: ignore[attr-defined]
+    with pytest.raises(AttributeError):
+        copied.stack = []  # type: ignore[assignment]
     assert entry.stack == ["frame1"]
 
 
@@ -31,7 +39,8 @@ def test_nested_change_does_not_leak_into_child_tree() -> None:
     child_entry = c.tracking_changes()[-1]
     parent_entry = d.tracking_changes()[-1]
     assert len(child_entry.tree) == 1
-    assert parent_entry.tree is not child_entry.tree
+    assert len(parent_entry.tree) == 2
+    assert parent_entry.tree[1:] == child_entry.tree
 
 
 def test_two_ancestors_each_get_own_tree() -> None:

@@ -502,17 +502,22 @@ class TrackedAttr(TrackBase):
         """
         with _TreeLockHold(self):
             self._tracking_require_monitored(attribute_name, "lock")
-            pending = self._tracking_lock_attribute_flags(attribute_name, set())
+            seen: set[int] = set()
+            pending = self._tracking_lock_attribute_flags(attribute_name, seen)
+            # This object records its own entry: the locked values' entries do not reach it.
+            seen.add(id(self))
             _run_lock_notifications(self, pending, "lock()")
 
     def _tracking_lock_attribute_flags(
-        self, attribute_name: str, seen: set[int]
+        self, attribute_name: str, seen: set[int], forward: bool = True
     ) -> list[Callable[[], None]]:
         """Set the flags for one attribute and its value; run no user code.
 
         Args:
             attribute_name: The name of the attribute to lock.
             seen: ids of nodes already visited.
+            forward: Whether the attribute's entry reaches the parents. A whole-object
+                ``lock()`` passes False: its own entry is the summary the parents get.
 
         Returns:
             The pending change-entry notifications.
@@ -526,6 +531,7 @@ class TrackedAttr(TrackBase):
         pending.append(
             partial(
                 self._tracking_create_change_locked,
+                _skip=seen if forward else True,
                 action="lock",
                 method="_tracking_lock_attribute",
                 path=(attribute_name,),
@@ -552,17 +558,22 @@ class TrackedAttr(TrackBase):
         """
         with _TreeLockHold(self):
             self._tracking_require_monitored(attribute_name, "unlock")
-            pending = self._tracking_unlock_attribute_flags(attribute_name, set())
+            seen: set[int] = set()
+            pending = self._tracking_unlock_attribute_flags(attribute_name, seen)
+            # This object records its own entry: the unlocked values' entries do not reach it.
+            seen.add(id(self))
             _run_lock_notifications(self, pending, "unlock()")
 
     def _tracking_unlock_attribute_flags(
-        self, attribute_name: str, seen: set[int]
+        self, attribute_name: str, seen: set[int], forward: bool = True
     ) -> list[Callable[[], None]]:
         """Clear the flags for one attribute and its value; run no user code.
 
         Args:
             attribute_name: The name of the attribute to unlock.
             seen: ids of nodes already visited.
+            forward: Whether the attribute's entry reaches the parents. A whole-object
+                ``unlock()`` passes False: its own entry is the summary the parents get.
 
         Returns:
             The pending change-entry notifications.
@@ -578,6 +589,7 @@ class TrackedAttr(TrackBase):
             pending.append(
                 partial(
                     self._tracking_create_change_locked,
+                    _skip=seen if forward else True,
                     action="unlock",
                     path=(attribute_name,),
                     attribute_name=attribute_name,
@@ -634,9 +646,11 @@ class TrackedAttr(TrackBase):
         pending: list[Callable[[], None]] = []
         for attribute in self._tracking_attributes_to_monitor:
             if hasattr(self, attribute):
-                pending.extend(self._tracking_lock_attribute_flags(attribute, seen))
+                pending.extend(self._tracking_lock_attribute_flags(attribute, seen, forward=False))
         self._tracking_locked = True
-        pending.append(partial(self._tracking_create_change_locked, action="lock", method="lock"))
+        pending.append(
+            partial(self._tracking_create_change_locked, action="lock", method="lock", _skip=seen)
+        )
         return pending
 
     def unlock(self, attribute_name: str = "") -> None:
@@ -693,8 +707,8 @@ class TrackedAttr(TrackBase):
             self._tracking_locked_attributes.difference(self._tracking_attributes_to_monitor)
         )
         for attribute in [*self._tracking_attributes_to_monitor, *extra]:
-            pending.extend(self._tracking_unlock_attribute_flags(attribute, seen))
-        pending.append(partial(self._tracking_create_change_locked, action="unlock"))
+            pending.extend(self._tracking_unlock_attribute_flags(attribute, seen, forward=False))
+        pending.append(partial(self._tracking_create_change_locked, action="unlock", _skip=seen))
         return pending
 
     def __setattr__(self, attribute_name: str, value: Any) -> None:

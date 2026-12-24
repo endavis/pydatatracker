@@ -1,5 +1,6 @@
 """Tests for small code-smell fixes (issue #72)."""
 
+import copy
 import logging
 
 import pytest
@@ -11,8 +12,8 @@ from pydatatracker.types._trackbase import TrackBase
 
 def test_change_log_entry_hash_matches_eq() -> None:
     first = ChangeLogEntry("a", type="update")
-    other = ChangeLogEntry("a", type="update")
-    other.uuid = first.uuid
+    other = copy.copy(first)
+    assert other is not first
     assert first == other
     assert hash(first) == hash(other)
     assert len({first, other}) == 1
@@ -20,9 +21,8 @@ def test_change_log_entry_hash_matches_eq() -> None:
 
 
 def test_format_data_missing_and_unparseable() -> None:
-    entry = ChangeLogEntry("a", type="update")
-    assert entry.format_data("not_there", 5) == []
-    entry.extra["note"] = "plain text"
+    assert ChangeLogEntry("a", type="update").format_data("not_there", 5) == []
+    entry = ChangeLogEntry("a", type="update", note="plain text")
     assert entry.format_data("note", 5) == [f"{'Note':<{entry.header_column_width}} : plain text"]
 
 

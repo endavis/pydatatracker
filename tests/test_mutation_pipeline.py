@@ -607,7 +607,8 @@ def test_lock_records_every_entry_before_the_first_observer_runs() -> None:
 
     parent.lock()
 
-    assert seen[0] == (1, 2)  # the child's entry and the parent's two entries are all there
+    # the child's entry and the parent's one summary entry are all there
+    assert seen[0] == (1, 1)
     assert child._tracking_locked
 
 
@@ -622,7 +623,7 @@ def test_unlock_records_every_entry_before_the_first_observer_runs() -> None:
 
     parent.unlock()
 
-    assert seen[0] == 2
+    assert seen[0] == 1  # the parent's one summary entry is there
 
 
 def test_lock_failures_keep_their_group_message() -> None:

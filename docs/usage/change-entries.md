@@ -1,6 +1,6 @@
 ---
 title: What a change entry contains
-description: The fields of a ChangeLogEntry, its actions, how values are rendered and bounded, the path of every mutator, and what is decided but not yet in place.
+description: The fields of a ChangeLogEntry, its actions, how values are rendered and bounded, the path of every mutator, how an ancestor stores a change, and that entries cannot be changed.
 audience:
   - users
   - contributors
@@ -11,7 +11,7 @@ tags:
 
 # What a change entry contains
 
-Every tracked change is recorded as a `ChangeLogEntry`. [ADR-0005](../decisions/0005-change-entries-have-one-structured-format.md) defines the format. This page says what is true today and marks what is decided but not yet in place.
+Every tracked change is recorded as a `ChangeLogEntry`. [ADR-0005](../decisions/0005-change-entries-have-one-structured-format.md) defines the format.
 
 ## Fields
 
@@ -22,9 +22,11 @@ Every tracked change is recorded as a `ChangeLogEntry`. [ADR-0005](../decisions/
 | `path` | `tuple` | The real keys and indexes from the container that holds the entry down to the change. |
 | `value` | `str` or `None` | The new value as rendered text. Same as `extra["value"]`. |
 | `old_value` | `str` or `None` | The replaced value of an `update`, as rendered text. `None` when nothing was replaced (a first assignment, an `add`, a `remove`). |
-| `extra` | `dict` | The flat dictionary of earlier releases, with the same keys: `action`, `method`, `value`, `location`, `type`, `locked` and the per-method extras. |
+| `extra` | read-only `dict` | The flat dictionary of earlier releases, with the same keys: `action`, `method`, `value`, `location`, `type`, `locked` and the per-method extras. |
 | `truncated` | `bool` | True when a rendered text was cut at the [limit](#bounded-values). |
-| `uuid`, `tracked_item_uuid`, `created_time`, `actor`, `stack`, `tree` | | As before. |
+| `tree` | read-only list | One `{"type", "uuid", "location"}` item per node from the container that holds the entry down to the one that made the change. |
+| `stack` | read-only list | The caller frames; empty unless `tracking_capture_stack=True`. |
+| `uuid`, `tracked_item_uuid`, `created_time`, `actor` | | As before. |
 
 `action`, `method`, `value` and `old_value` read through to `extra`, so writing a change costs nothing more for them.
 
@@ -37,7 +39,7 @@ Every tracked change is recorded as a `ChangeLogEntry`. [ADR-0005](../decisions/
 | `update` | an assignment to an existing key, index or attribute, `update(...)` that replaces at least one existing key, slice assignment |
 | `remove` | every deletion: `del`, `pop`, `popitem`, `clear`, slice deletion, `list.remove`, `*= 0`, `del obj.attr` |
 | `reorder` | `sort`, `reverse` |
-| `lock`, `unlock` | `lock()` and `unlock()` |
+| `lock`, `unlock` | `lock()` and `unlock()`; [one entry per history for the call](#lock-and-unlock-of-a-subtree) |
 | `start monitoring` | the first assignment of an attribute added with `tracking_add_attribute_to_monitor` |
 
 ## Values are rendered text
@@ -108,8 +110,20 @@ An entry matches when its `path` starts with one of the given paths. From a JSON
 
 `to_dict()` always gives something `json.dumps(..., allow_nan=False)` accepts. A path element that is `None`, a `bool`, an `int`, a `str` or a finite `float` stays as it is. Any other key (`bytes`, `date`, `frozenset`, `tuple`, `Decimal`, `nan`, an `int` with more digits than Python converts to text, a subclass of a plain type, any object) becomes `{"type": "<type name>", "repr": "<bounded repr>"}`, and a `repr` that raises gives a placeholder. `extra["location"]` is converted the same way. Two keys of one type with the same `repr` cannot be told apart in the output.
 
-## Not yet in place
+## One entry, many views
 
-Decided in ADR-0005, built by a later change. Nothing below is true today.
+The container where a change happens creates one entry. Each ancestor records a view of it, and an observer of an ancestor receives that view. The view shares the entry's `created_time`, `actor`, `stack`, `truncated` and `extra` (apart from `location`), and has its own `uuid`, `tracked_item_uuid`, `path`, `tree` and `extra["location"]`, so a change at depth *d* stores one entry and *d* small views. A child reachable by two paths yields two views at the root, one per path.
 
-- One immutable entry is stored once; an ancestor keeps a view of it with its path prefix, `extra` is read-only and `to_dict()` returns copies.
+A view builds its `path`, `tree` and `extra["location"]` from the keys it holds the first time they are read. They are fixed by the change: a later insert that moves a list item, a rename, or removing the child from the parent does not change an entry that was already made. A history holds the key objects and the entries below it, never a container or a stored value, so a removed child can be freed. Dropping an entry from one history (`tracking_max_changes`) does not touch the other histories.
+
+## Entries cannot be changed
+
+Assigning to or deleting an attribute of an entry raises `AttributeError`. `extra` is a `dict` that raises `TypeError` on every write (it still works with `json.dumps`, `==` and `{**extra}`, and `extra.copy()` is a plain `dict`). `stack` and `tree` are read-only lists, equal to a `list` with the same items, and each tree item is read-only. `to_dict()` returns fresh copies of all of them.
+
+To get an entry that differs, for a test or an exporter, call `entry.replace(**changes)`; it returns a new standalone entry. `ChangeLogEntry.add_to_tree` is gone: `entry.replace(tree=[item, *entry.tree])` does the same. `format_detailed(header_column_width=...)` sets the width of the header column. Entries pickle, copy and deep-copy as standalone entries with the same content; a view does not carry the entries below it.
+
+## `lock()` and `unlock()` of a subtree
+
+Every node the call locks or unlocks records one `lock` or `unlock` entry in its own history, with path `()`. The entry reaches only the parents the call does not also lock, as one view each. So `root.lock()` adds one entry to `root` and one to each descendant, and nothing else: `root` does not hold an entry per descendant. `child.lock()` adds one entry to `child` and one view to each ancestor above it, with the path `(key_of_child, ...)`. A descendant that also has a parent outside the locked subtree reaches that parent as one view.
+
+A `TrackedAttr` whole-object `lock()` records its per-attribute entries (`path` `(name,)`) in its own history only; its parents get the one summary entry. `lock(name)` records one entry with path `(name,)` that reaches the parents with their key in front, and the locked values' entries stay in their own histories. Both declared attributes and those added with `tracking_add_attribute_to_monitor` work the same way. A lock entry changes no contents, so a replay ignores it.
