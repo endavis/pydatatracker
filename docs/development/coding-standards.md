@@ -301,6 +301,23 @@ def calculate_score(
 - Keep documentation in sync with code
 - Use examples to illustrate complex concepts
 
+### Documentation Examples
+
+`tests/test_doc_examples.py` runs every fenced `python` block in `README.md`, `docs/index.md`,
+`docs/getting-started/` and `docs/usage/`, so an example that is wrong fails `doit code_test`.
+
+- The blocks of one page share one namespace and run in page order: a later block may use a
+  name an earlier one defined. A block that is meant to be copied alone should import what it uses.
+- Each page runs in its own empty temporary directory, so an example may write a file.
+- State a result with an `assert`, not a comment (`# -> 3` is not checked).
+- `DeprecationWarning` is an error, so an example cannot use a deprecated name.
+- A block that cannot run (a network, a service, an optional dependency) gets the line
+  `<!-- doc-example-skip: <reason> -->` directly above its opening fence. The comment does not
+  show in the rendered page. A marker without a reason, or not followed by a python block, fails
+  the test.
+- When a page gains or loses examples, update the block counts in `MINIMUM_BLOCKS` in the test;
+  they stop a broken extractor from passing with nothing to run.
+
 ## Validation and Checks
 
 ### Pre-commit Checks

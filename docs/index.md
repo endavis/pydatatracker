@@ -55,7 +55,8 @@ collector = ChangeCollector()
 payload.tracking_add_observer(collector)
 payload["status"] = "ready"
 
-print(collector.as_list()[-1].to_dict())
+record = collector.as_list()[-1].to_dict()
+assert record["extra"]["action"] == "add" and record["path"] == ["status"]
 ```
 
 ## Documentation Sections

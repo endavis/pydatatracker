@@ -222,6 +222,11 @@ declared field named `lock`, `unlock`, `last_change` or `changes_since`.
 
 ### Fixed
 
+- The documented examples now run in the tests (`tests/test_doc_examples.py`) and are correct: the
+  first usage example, the sort entry's `value`, the JSON observer, the telemetry observer (which needs
+  `prometheus_client`, installed separately) and the benchmark commands. `tracking_changes_since`
+  is documented as inclusive, and a failed `update`, `|=`, `extend` or `+=` is documented to change
+  nothing.
 - `format_detailed()` and `tracking_get_formatted_updates()` no longer hide a value that is `None`
   or an empty string, show `Location` whenever the entry has one, list `Old Value` after `Value`,
   and show a text that cannot be parsed (a cut one) in lines of at most 80 characters (#223).

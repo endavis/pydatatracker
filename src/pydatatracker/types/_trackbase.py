@@ -2626,13 +2626,16 @@ class TrackBase:
             self._tracking_observer_index = index
 
     def tracking_changes(self, most_recent: int | None = None) -> list[ChangeLogEntry]:
-        """Return a copy of the recorded change log entries.
+        """Return the recorded change log entries as a new list.
+
+        The list is new, so changing it does not change the history; the entries in it are
+        the recorded ones, which are immutable.
 
         Args:
             most_recent: Optional number of most recent entries to return.
 
         Returns:
-            A list containing copies of the tracked change log entries.
+            A list of the tracked change log entries, oldest first.
 
         """
         if most_recent is not None and most_recent <= 0:

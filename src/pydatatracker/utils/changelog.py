@@ -406,10 +406,11 @@ class ChangeLogEntry:
                       It is an attribute of the entry, not part of ``extra``.
                     - actor: Who made the change; the first frame outside this package
                       when not given. An attribute of the entry, not part of ``extra``.
-                    - type: The type of change (e.g., "update", "add", "remove")
+                    - type: The class name of the container that recorded the change
+                      (e.g., "TrackedDict"); the kind of change is ``action``
                     - value: The new value associated with the change
                     - location: Where in the data structure the change occurred
-                    - action: The action that triggered the change
+                    - action: The kind of change (e.g., "add", "update", "remove")
                     - method: The method name that caused the change
 
         """
