@@ -1,6 +1,8 @@
 """Each tracked call owns its context, and a former parent records nothing for a child it lost."""
 
+import ast
 import inspect
+import textwrap
 import threading
 from collections.abc import Callable
 from typing import Any
@@ -8,6 +10,7 @@ from typing import Any
 import pytest
 
 from pydatatracker import TrackedAttr, TrackedDict, TrackedList
+from pydatatracker.types._trackbase import _call_context, _calls
 from pydatatracker.utils.changelog import ChangeLogEntry
 
 
@@ -34,6 +37,13 @@ def test_context_is_not_an_instance_attribute() -> None:
 )
 def test_public_signature_has_no_context(method: Callable[..., Any], expected: list[str]) -> None:
     assert list(inspect.signature(method).parameters) == expected
+    # the source-level signature, which griffe and the API pages read, has no context either
+    tree = ast.parse(textwrap.dedent(inspect.getsource(inspect.unwrap(method))))
+    func = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef))
+    written = [a.arg for a in func.args.args] + [
+        a.arg for a in (func.args.vararg, func.args.kwarg) if a
+    ]
+    assert "ctx" not in written
 
 
 def test_subclass_override_calling_super_still_works() -> None:
@@ -196,3 +206,28 @@ def test_call_does_not_lose_context_when_another_thread_enters_after_unlink() ->
         {"action": "update", "location": "status", "value": "done", "method": "__setitem__"},
         {"action": "update", "location": "sub", "value": "5", "method": "__setitem__"},
     ]
+
+
+def test_body_exception_leaves_the_stack_balanced() -> None:
+    d = TrackedDict()
+    with pytest.raises(TypeError):
+        d[[]] = 1  # unhashable key raises inside the body
+    assert _calls.stack == []
+    d["a"] = 1
+    assert _calls.stack == []
+    assert [_view(e)["location"] for e in d.tracking_changes()[1:]] == ["a"]
+
+
+def test_body_outside_its_call_has_no_context() -> None:
+    d = TrackedDict()
+    with pytest.raises(RuntimeError, match="outside its tracked call"):
+        _call_context(d)
+    other = TrackedDict()
+
+    class Probe(TrackedDict):
+        def _tracking_store_item(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # mirrors the base signature
+            with pytest.raises(RuntimeError):
+                _call_context(other)  # another object's call is not this one's
+            return super()._tracking_store_item(value, location)
+
+    Probe()["k"] = 1

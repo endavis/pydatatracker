@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 
 from pydatatracker import TrackedAttr, TrackedDict, TrackedList
-from pydatatracker.types._trackbase import check_lock, track_changes
+from pydatatracker.types._trackbase import _call_context, check_lock, track_changes
 from pydatatracker.utils.changelog import ChangeLogEntry
 
 
@@ -174,19 +174,19 @@ def _plain_type() -> Any:  # noqa: ANN401  # returns a freshly decorated Tracked
 
         @check_lock
         @track_changes
-        def tracked(self, ctx: dict[str, Any]) -> str:
-            ctx["action"] = "custom"
+        def tracked(self) -> str:
+            _call_context(self)["action"] = "custom"
             return "ok"
 
         @check_lock
         @track_changes
-        def tracked_args(self, ctx: dict[str, Any], a: int, *, b: int) -> tuple[int, int]:
-            ctx["action"] = "custom"
+        def tracked_args(self, a: int, *, b: int) -> tuple[int, int]:
+            _call_context(self)["action"] = "custom"
             return (a, b)
 
         @track_changes
-        def no_action(self, ctx: dict[str, Any]) -> str:
-            ctx["value"] = 1
+        def no_action(self) -> str:
+            _call_context(self)["value"] = 1
             return "ok"
 
     return _Plain

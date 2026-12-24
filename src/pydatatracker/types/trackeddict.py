@@ -48,7 +48,7 @@ from typing import Any, ClassVar, Self
 # Project
 from ._trackbase import (
     TrackBase,
-    TrackingContext,
+    _call_context,
     _TrackingKind,
     check_lock,
     merges_trees,
@@ -167,7 +167,7 @@ class TrackedDict(TrackBase, dict):
 
     @check_lock
     @track_changes
-    def __delitem__(self, ctx: TrackingContext, key: Hashable) -> None:
+    def __delitem__(self, key: Hashable) -> None:
         """Delete a key-value pair from the dictionary and track the change.
 
         This method deletes a key-value pair from the dictionary while tracking the
@@ -186,6 +186,7 @@ class TrackedDict(TrackBase, dict):
             >>> del tracked['c']  # Raises KeyError
 
         """
+        ctx = _call_context(self)
         try:
             old_item = self[key]
         except KeyError:
@@ -202,7 +203,7 @@ class TrackedDict(TrackBase, dict):
     @merges_trees
     @check_lock
     @track_changes
-    def __setitem__(self, ctx: TrackingContext, key: Hashable, value: Any) -> None:
+    def __setitem__(self, key: Hashable, value: Any) -> None:
         """Set a key-value pair in the dictionary and track the change.
 
         This method sets a key-value pair in the dictionary while tracking the
@@ -222,6 +223,7 @@ class TrackedDict(TrackBase, dict):
             >>> tracked['a'] = 2  # Update is tracked
 
         """
+        ctx = _call_context(self)
         action = "update" if key in self else "add"
         old_item: Any = dict.__getitem__(self, key) if action == "update" else None
 
@@ -236,7 +238,7 @@ class TrackedDict(TrackBase, dict):
 
     @check_lock
     @track_changes
-    def pop(self, ctx: TrackingContext, key: Hashable, default: Any = _MISSING) -> Any:
+    def pop(self, key: Hashable, default: Any = _MISSING) -> Any:
         """Remove and return the value for a specified key from the dictionary.
 
         This method removes the specified key from the dictionary and returns its
@@ -262,6 +264,7 @@ class TrackedDict(TrackBase, dict):
             >>> value = tracked.pop('c', 3)  # Returns the default 3
 
         """
+        ctx = _call_context(self)
         if not dict.__contains__(self, key):
             if default is _MISSING:
                 raise KeyError(key)
@@ -276,7 +279,7 @@ class TrackedDict(TrackBase, dict):
 
     @check_lock
     @track_changes
-    def popitem(self, ctx: TrackingContext) -> tuple:
+    def popitem(self) -> tuple:
         """Remove and return a (key, value) pair from the dictionary.
 
         This method removes and returns a (key, value) pair from the dictionary. The
@@ -295,6 +298,7 @@ class TrackedDict(TrackBase, dict):
             >>> key, value = tracked.popitem()  # Removes and returns another pair
 
         """
+        ctx = _call_context(self)
         key, value = super().popitem()
 
         ctx["action"] = "remove"
@@ -307,7 +311,7 @@ class TrackedDict(TrackBase, dict):
     @merges_trees
     @check_lock
     @track_changes
-    def update(self, ctx: TrackingContext, *args: Any, **kwargs: Any) -> None:
+    def update(self, *args: Any, **kwargs: Any) -> None:
         """Update dictionary with elements from iterable of key/value pairs.
 
         This method updates the tracked dictionary with key-value pairs from another
@@ -327,6 +331,7 @@ class TrackedDict(TrackBase, dict):
             >>> tracked.update(a=3)  # Updates existing key-value pair
 
         """
+        ctx = _call_context(self)
         removed_items: list[Hashable] = []
         transformed_data: dict[Hashable, Any] = {}
         incoming = dict(*args, **kwargs)
@@ -346,7 +351,7 @@ class TrackedDict(TrackBase, dict):
     @merges_trees
     @check_lock
     @track_changes
-    def setdefault(self, ctx: TrackingContext, key: Hashable, default: Any | None = None) -> Any:
+    def setdefault(self, key: Hashable, default: Any | None = None) -> Any:
         """Set a default value for a key if it is not already in the dictionary.
 
         This method sets a default value for a specified key if the key is not already
@@ -369,6 +374,7 @@ class TrackedDict(TrackBase, dict):
             >>> value = tracked.setdefault('a', 3)  # Returns existing value
 
         """
+        ctx = _call_context(self)
         original_default = default
 
         if key in self:
@@ -384,7 +390,7 @@ class TrackedDict(TrackBase, dict):
 
     @check_lock
     @track_changes
-    def clear(self, ctx: TrackingContext) -> None:
+    def clear(self) -> None:
         """Clear all items from the dictionary and track the operation.
 
         This method removes all key-value pairs from the dictionary. The clear
@@ -399,6 +405,7 @@ class TrackedDict(TrackBase, dict):
             >>> tracked.clear()  # Clears all items and tracks the operation
 
         """
+        ctx = _call_context(self)
         if not dict.__len__(self):
             return  # no-op: records nothing
         for item in self:

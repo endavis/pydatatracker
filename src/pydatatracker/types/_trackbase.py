@@ -44,7 +44,6 @@ Classes:
 # Standard Library
 import copy
 import datetime
-import inspect
 import itertools
 import logging
 import threading
@@ -233,14 +232,41 @@ TrackingContext = dict[str, Any]
 """One tracked call's change details: ``action``, ``value``, ``location``, and so on."""
 
 
+_calls = threading.local()
+"""Per-thread stack of ``(owner, context)`` for the tracked calls now running."""
+
+
+def _call_context(owner: Any) -> TrackingContext:
+    """Return the context of the tracked call running on ``owner`` in this thread.
+
+    A method body calls this once, as its first statement, and uses the result
+    from then on. Each call has its own dict, so a nested call, an observer that
+    mutates the same object, or another thread cannot reset it.
+
+    Args:
+        owner: The instance whose tracked method is running.
+
+    Returns:
+        The running call's context.
+
+    Raises:
+        RuntimeError: If no tracked call is running on ``owner`` in this thread.
+
+    """
+    stack = getattr(_calls, "stack", None)
+    if stack and stack[-1][0] is owner:
+        context: TrackingContext = stack[-1][1]
+        return context
+    raise RuntimeError("a tracked method body ran outside its tracked call")
+
+
 def track_changes(method: Callable[..., Any]) -> Callable[..., Any]:
     """Track changes made to an object.
 
     This decorator wraps a method to monitor changes to the object.
-    It gives each call its own tracking context (passed to the body as the first
-    argument after ``self``, not part of the public signature), captures the state before and after
-    the method execution, and logs any changes, including removed items and
-    updates to tracked objects.
+    It gives each call its own tracking context (see ``_call_context``), captures
+    the state before and after the method execution, and logs any changes,
+    including removed items and updates to tracked objects.
 
     The wrapper takes the tree lock itself. Under ``check_lock`` the lock-free
     body runs instead, inside the lock ``check_lock`` holds.
@@ -272,13 +298,6 @@ def track_changes(method: Callable[..., Any]) -> Callable[..., Any]:
     def unlocked(self: Any, *args: Any, **kwargs: Any) -> Any:
         return _run_tracked(self, method, args, kwargs)
 
-    # The body takes the call's context as its first argument after ``self``; the
-    # public signature does not.
-    signature = inspect.signature(method)
-    parameters = list(signature.parameters.values())
-    wrapper.__signature__ = signature.replace(  # type: ignore[attr-defined]
-        parameters=parameters[:1] + parameters[2:]
-    )
     _UNLOCKED_BODIES[wrapper] = unlocked
     return wrapper
 
@@ -303,8 +322,14 @@ def _run_tracked(self: Any, method: Callable[..., Any], args: Any, kwargs: Any) 
     # This call's own context: the body fills it, nothing else can reach it.
     ctx: TrackingContext = {}
 
-    # Call the original method
-    result = method(self, ctx, *args, **kwargs)
+    stack = getattr(_calls, "stack", None)
+    if stack is None:
+        stack = _calls.stack = []
+    stack.append((self, ctx))
+    try:
+        result = method(self, *args, **kwargs)
+    finally:
+        stack.pop()
 
     if "action" in ctx:
         if "removed_items" in ctx:
