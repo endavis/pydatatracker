@@ -321,6 +321,7 @@ pytest_add_cli_args_test_selection = [
     "tests/test_trackbase_dedupe.py",
     "tests/test_tracking.py",
     "tests/test_tracking_is_trackable.py",
+    "tests/test_unlock_under_locked_parent.py",
     "tests/test_version.py",
 ]
 # mutmut passes -x to pytest itself. --assert=plain skips assertion rewriting,

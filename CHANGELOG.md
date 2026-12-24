@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking changes
 
+- `unlock()` on a child now raises `RuntimeError` while any parent locks it, instead of
+  clearing the child's flag and letting writes through a locked tree (#194). This applies to
+  `TrackedDict`, `TrackedList` and the whole-object `TrackedAttr.unlock()`; nothing is changed
+  or logged on refusal. `TrackedAttr.unlock("name")` is unchanged. Migration: unlock the parent
+  (which unlocks every child no other parent still locks) instead of the child.
 - `del obj.attr` on a monitored `TrackedAttr` attribute now records one `remove` entry
   (`location` is the attribute name, `value` the removed value) and raises `RuntimeError` when the
   attribute or the whole object is locked, like assignment (#192). This reverses the choice

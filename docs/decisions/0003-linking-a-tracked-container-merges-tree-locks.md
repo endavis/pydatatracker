@@ -18,7 +18,7 @@ Accepted
 
 1. A tracked value (`TrackedDict`, `TrackedList`, `TrackedAttr`) stored into a tracked container is linked as a child if it is not one already, on every store path and whatever `tracking_auto_convert` is set to.
 2. A child may have several parents. Each parent forwards the child's changes with its own path. `_tracking_parents` holds weak references to the live parents.
-3. A child is locked while any parent locks it. `unlock()` on a parent leaves a child locked while another parent still locks it.
+3. A child is locked while any parent locks it. `unlock()` on a parent leaves a child locked while another parent still locks it. Enforced in the public `unlock()` too: calling it on a child (or on a `TrackedAttr` without an attribute name) while any parent locks it raises `RuntimeError` and changes nothing. Unlock the parent instead (#194). `TrackedAttr.unlock(name)` is not refused: it clears that attribute's own lock only.
 4. A value that would close a cycle (the container itself, or anything holding it below) is stored but not linked.
 5. Linking merges the thread locks of the two trees: every node of the connected component ends up on one `RLock`. A lock is only reassigned by a thread that holds both the old and the new lock, and every acquisition re-reads the node's lock after acquiring and retries if it moved.
 6. The storing mutators merge before they take their own lock, locking the distinct locks in `id()` order. A store that merging could not see ahead of time (generators, hook-made values) merges inside the mutation, keeping the lock this thread already holds. A thread that already owns both trees' locks gets `RuntimeError` and nothing is linked.
@@ -47,4 +47,4 @@ This amends [ADR-0001](0001-tracked-containers-serialize-mutations-with-a-tree-w
 - [Storing an already-tracked container](../usage/basics.md#storing-an-already-tracked-container)
 - [Threading model](../usage/threading.md)
 
-Issues: #67, #65.
+Issues: #67, #65, #194.

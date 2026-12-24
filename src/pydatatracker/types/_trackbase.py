@@ -731,7 +731,7 @@ class TrackBase:
                     if was_locked:
                         child.lock()
                     else:
-                        child.unlock()
+                        child._tracking_unlock_unchecked()
             raise
         return converted
 
@@ -1561,9 +1561,13 @@ class TrackBase:
         """Unlock the instance and all child tracked items.
 
         This method sets the instance to an unlocked state, allowing modifications
-        to its data. It also unlocks all child tracked items, ensuring that their
-        values can be changed. Every flag is cleared and every entry recorded
-        before an observer failure is raised.
+        to its data. It also unlocks all child tracked items that no other parent
+        still locks, ensuring that their values can be changed. Every flag is
+        cleared and every entry recorded before an observer failure is raised.
+
+        ``lock()`` protects the whole tree, so an item cannot be unlocked on its own
+        while a parent locks it. Unlock the parent instead; an item with several
+        parents stays locked until none of them locks it.
 
         Args:
             None
@@ -1571,7 +1575,23 @@ class TrackBase:
         Returns:
             None
 
+        Raises:
+            RuntimeError: If a parent locks this item. Nothing is changed or logged.
+
         """
+        self._tracking_check_unlock_allowed()
+        self._tracking_unlock_unchecked()
+
+    def _tracking_check_unlock_allowed(self) -> None:
+        """Raise ``RuntimeError`` if a parent locks this item, so it cannot be unlocked alone."""
+        if self._tracking_any_parent_locks():
+            raise RuntimeError(
+                f"{self.__class__.__name__} is locked by a parent and cannot be unlocked "
+                "on its own; unlock the parent instead."
+            )
+
+    def _tracking_unlock_unchecked(self) -> None:
+        """Unlock this item and its unprotected subtree without the parent-lock check."""
         with _TreeLockHold(self):
             _run_lock_notifications(self._tracking_unlock_flags(set()), "unlock()")
 

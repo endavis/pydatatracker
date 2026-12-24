@@ -549,6 +549,13 @@ class TrackedAttr(TrackBase):
         enabling changes to their values. Every flag is cleared before any
         observer failure is raised.
 
+        ``lock()`` protects the whole tree, so the whole-object form (no
+        ``attribute_name``) cannot unlock this object while a parent locks it.
+        ``unlock("name")`` is not refused: it clears that attribute's own lock, and
+        leaves the attribute's value locked while another parent still locks it. If a
+        parent locks this object, the object stays locked, so writes to the attribute
+        are still rejected.
+
         Args:
             attribute_name: The name of the attribute to be unlocked.
                 If not provided, all monitored attributes will be unlocked.
@@ -556,12 +563,16 @@ class TrackedAttr(TrackBase):
         Returns:
             None
 
+        Raises:
+            RuntimeError: Without ``attribute_name``, if a parent locks this object.
+                Nothing is changed or logged.
+
         """
         if attribute_name:
             self._tracking_unlock_attribute(attribute_name)
         else:
-            with _TreeLockHold(self):
-                _run_lock_notifications(self._tracking_unlock_flags(set()), "unlock()")
+            self._tracking_check_unlock_allowed()
+            self._tracking_unlock_unchecked()
 
     def _tracking_unlock_flags(self, seen: set[int]) -> list[Callable[[], None]]:
         """Clear the whole-object flags; run no user code.
