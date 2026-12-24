@@ -182,8 +182,8 @@ declared field named `lock`, `unlock`, `last_change` or `changes_since`.
   `TrackBase` and the builtin base.
 - `docs/usage/performance.md` is rewritten from `scripts/benchmark.py`, which now prints the
   page's tables in one run of under a minute per Python version (#230). It no longer says reads
-  run at standard-library speed: `d[k]`, `l[i]` and attribute reads are 1.25 to 5 times a plain
-  read, while `len()` and iteration match. It adds what grows with size and depth.
+  run at standard-library speed: `d[k]`, `l[i]` and attribute reads cost a few nanoseconds more than
+  a plain read, while `len()` and iteration match. It adds what grows with size and depth.
 - The tests of the package moved from `tests/` to `tests/package/`. The mutation-testing
   selection is that directory instead of a list of files, and the sdist ships `tests/package/`,
   `tests/benchmarks/` and `tests/conftest.py` instead of all of `tests/` (#230). The tests of the
