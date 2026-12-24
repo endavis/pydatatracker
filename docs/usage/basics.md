@@ -87,6 +87,9 @@ child["x"] = 1  # parent records an entry at "c:x"
   once per path. Removing the child from one parent keeps it linked to the others.
 - **Same object twice.** Storing a child that is already a child of the container changes
   nothing; removing one of two copies keeps it linked and relocates it.
+  Store the second copy through the container's own methods: a copy written with
+  `dict.__setitem__`, `list.__setitem__` or `list.append` on the base class bypasses tracking and
+  is not counted, so removing the tracked copy unlinks the child.
 - **Locks.** A child is locked while any of its parents locks it. Storing a child into a
   locked container is still rejected. Storing a locked standalone child into an unlocked
   container unlocks it. `unlock()` on one parent leaves the child locked while another parent

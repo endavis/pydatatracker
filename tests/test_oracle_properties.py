@@ -11,7 +11,6 @@ location, a removed child no longer does, and a locked tree refuses every mutati
 Operations the audit found to diverge are left out, each naming the issue that will
 fix it:
 
-* a child held twice: its stored location is not the first index (#217)
 * no-op calls are logged (#220), so no test asserts an entry count for them
 * a partly applied ``update`` or ``extend`` on malformed input, and ``sort`` after a
   failed comparison (#228)
@@ -105,13 +104,13 @@ def _outcome(call: Callable[[Any], Any], target: Any) -> tuple[str, Any]:  # noq
         return ("raised", type(exc))
 
 
-def _linked_children(container: Any) -> dict[int, Any]:  # noqa: ANN401  # any tracked container
-    """Return ``{id(child): stored location}`` for every linked child.
+def _linked_children(container: Any) -> dict[int, tuple[Any, int]]:  # noqa: ANN401  # any tracked container
+    """Return ``{id(child): (location, occurrence count)}`` for every linked child.
 
     The only place the oracle tests read private bookkeeping.
     """
     return {
-        id(link["item"]): link["location"]
+        id(link["item"]): (container._tracking_child_location(link), link["count"])
         for link in container._tracking_child_tracked_items.values()
     }
 
@@ -155,27 +154,6 @@ class _OracleMachine(RuleBasedStateMachine):
         if kind == "plain_list":
             return [arg, arg + 1]
         return {"k": arg}
-
-    def resolve(self, specs: list[Spec], *, fresh: bool = False) -> list[Spec]:
-        """Turn a child already held, or named twice, into an int.
-
-        A child held twice is a known divergence (#217).
-        """
-        held = set() if fresh else {id(value) for value in self.held_values()}
-        used: set[int] = set()
-        resolved: list[Spec] = []
-        for kind, arg in specs:
-            if kind == "child":
-                child = id(self.pool[arg])
-                if child in held or child in used:
-                    resolved.append(("s", arg))
-                    continue
-                used.add(child)
-            resolved.append((kind, arg))
-        return resolved
-
-    def one(self, spec: Spec) -> Spec:
-        return self.resolve([spec])[0]
 
     # -- one operation on both sides
     def step(self, call: Callable[[Any], Any]) -> None:
@@ -221,7 +199,12 @@ class _OracleMachine(RuleBasedStateMachine):
             assert len(entries) == changes
             return
         assert len(entries) > changes
-        assert str(entries[-1].extra["location"]).startswith(str(position))
+        reported = str(entries[-1].extra["location"])
+        assert any(reported.startswith(str(candidate)) for candidate in self.acceptable(position))
+
+    def acceptable(self, position: Any) -> list[Any]:  # noqa: ANN401  # index or key
+        """Return the positions a held child's forwarded location may start with."""
+        return [position]
 
     @rule(index=st.integers(0, POOL_SIZE - 1))
     def poke_pool_child(self, index: int) -> None:
@@ -242,6 +225,7 @@ class _OracleMachine(RuleBasedStateMachine):
             if isinstance(self.at(self.tracked, position), TrackBase)
         ]
         position = held[pick % len(held)]
+        position = self.first_holder(position)
         self.check_forwarding(
             self.at(self.tracked, position), position, self.at(self.oracle, position)
         )
@@ -276,24 +260,44 @@ class _OracleMachine(RuleBasedStateMachine):
     @invariant()
     def held_children_are_linked(self) -> None:
         linked = _linked_children(self.tracked)
-        held = {
-            id(value): position
-            for position in self.positions()
-            if isinstance(value := self.at(self.tracked, position), TrackBase)
-        }
+        held: dict[int, Any] = {}
+        occurrences: dict[int, int] = {}
+        for position in self.positions():
+            value = self.at(self.tracked, position)
+            if isinstance(value, TrackBase):
+                held.setdefault(id(value), position)
+                occurrences[id(value)] = occurrences.get(id(value), 0) + 1
         assert set(linked) == set(held)
-        for child, location in linked.items():
+        for child, (location, count) in linked.items():
+            assert count == occurrences[child]
             assert self.at(self.tracked, location) is self.at(self.tracked, held[child])
+            self.check_first_position(location, held[child])
+
+    def check_first_position(self, location: Any, first: Any) -> None:  # noqa: ANN401  # index or key
+        """Check the location a child reports against its first holder."""
+        raise NotImplementedError
+
+    def first_holder(self, position: Any) -> Any:  # noqa: ANN401  # index or key
+        """Return the position a child held at ``position`` is expected to forward as."""
+        return position
 
 
 class _ListMachine(_OracleMachine):
+    def check_first_position(self, location: Any, first: Any) -> None:  # noqa: ANN401  # an index
+        assert location == first
+
+    def first_holder(self, position: Any) -> Any:  # noqa: ANN401  # an index
+        child = self.at(self.tracked, position)
+        return next(
+            candidate for candidate in self.positions() if self.at(self.tracked, candidate) is child
+        )
+
     @initialize(values=_VALUE_LISTS)
     def start(self, values: list[Spec]) -> None:
-        resolved = self.resolve(values, fresh=True)
         self.tracked = TrackedList(
-            [self.build(s) for s in resolved], tracking_auto_convert=self.auto_convert
+            [self.build(s) for s in values], tracking_auto_convert=self.auto_convert
         )
-        self.oracle = [self.build(s) for s in resolved]
+        self.oracle = [self.build(s) for s in values]
 
     def held_values(self) -> list[Any]:
         return list(list.__iter__(self.tracked))
@@ -310,32 +314,25 @@ class _ListMachine(_OracleMachine):
     def only_ints(self) -> bool:
         return all(type(value) is int for value in self.oracle)
 
-    def holds_trackable(self) -> bool:
-        return any(isinstance(value, TrackBase) for value in list.__iter__(self.tracked))
-
     @rule(spec=_VALUES)
     def append(self, spec: Spec) -> None:
-        spec = self.one(spec)
         self.step(lambda c: c.append(self.build(spec)))
 
     @rule(specs=_VALUE_LISTS)
     def extend(self, specs: list[Spec]) -> None:
-        specs = self.resolve(specs)
         self.step(lambda c: c.extend([self.build(s) for s in specs]))
 
     @rule(specs=_VALUE_LISTS)
     def iadd(self, specs: list[Spec]) -> None:
-        specs = self.resolve(specs)
         self.step(lambda c: operator.iadd(c, [self.build(s) for s in specs]))
 
-    @precondition(lambda self: len(self.oracle) <= 8 and not self.holds_trackable())
+    @precondition(lambda self: len(self.oracle) <= 8)
     @rule(times=st.integers(-1, 3))
     def imul(self, times: int) -> None:
         self.step(lambda c: operator.imul(c, times))
 
     @rule(index=_INDEXES, spec=_VALUES)
     def insert(self, index: object, spec: Spec) -> None:
-        spec = self.one(spec)
         self.step(lambda c: c.insert(index, self.build(spec)))
 
     @rule(spec=_VALUES)
@@ -362,12 +359,10 @@ class _ListMachine(_OracleMachine):
 
     @rule(index=_INDEXES, spec=_VALUES)
     def setitem(self, index: object, spec: Spec) -> None:
-        spec = self.one(spec)
         self.step(lambda c: operator.setitem(c, index, self.build(spec)))
 
     @rule(window=_SLICES, specs=_VALUE_LISTS)
     def setslice(self, window: slice, specs: list[Spec]) -> None:
-        specs = self.resolve(specs)
         self.step(lambda c: operator.setitem(c, window, [self.build(s) for s in specs]))
 
     @rule(index=st.one_of(_INDEXES, _SLICES))
@@ -397,9 +392,16 @@ class _ListMachine(_OracleMachine):
 
 
 class _DictMachine(_OracleMachine):
+    def check_first_position(self, location: Any, first: Any) -> None:  # noqa: ANN401  # a key
+        """A dict child reports a key that holds it, not necessarily the first."""
+
+    def acceptable(self, position: Any) -> list[Any]:  # noqa: ANN401  # a key
+        child = self.at(self.tracked, position)
+        return [key for key in self.positions() if self.at(self.tracked, key) is child]
+
     @initialize(pairs=st.lists(st.tuples(_HASHABLE_KEYS, _VALUES), max_size=3))
     def start(self, pairs: list[tuple[Spec, Spec]]) -> None:
-        values = self.resolve([value for _, value in pairs], fresh=True)
+        values = [value for _, value in pairs]
         built = [(key[1], value) for (key, _), value in zip(pairs, values, strict=True)]
         self.tracked = TrackedDict(
             {k: self.build(v) for k, v in built}, tracking_auto_convert=self.auto_convert
@@ -423,12 +425,11 @@ class _DictMachine(_OracleMachine):
         return spec[1] if spec[0] == "h" else []
 
     def merged(self, pairs: list[tuple[Spec, Spec]]) -> list[tuple[Any, Spec]]:
-        values = self.resolve([value for _, value in pairs])
+        values = [value for _, value in pairs]
         return [(self.key(key), value) for (key, _), value in zip(pairs, values, strict=True)]
 
     @rule(key=_KEYS, spec=_VALUES)
     def setitem(self, key: Spec, spec: Spec) -> None:
-        spec = self.one(spec)
         self.step(lambda c: operator.setitem(c, self.key(key), self.build(spec)))
 
     @rule(key=_KEYS)
@@ -477,7 +478,6 @@ class _DictMachine(_OracleMachine):
         if default is None:
             self.step(lambda c: c.setdefault(self.key(key)))
         else:
-            default = self.one(default)
             self.step(lambda c: c.setdefault(self.key(key), self.build(default)))
 
     @rule()

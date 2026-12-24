@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import ast
+import operator
+from collections.abc import Iterable
 
 import pytest
 
@@ -513,10 +515,15 @@ def test_reindex_does_not_resurrect_removed_child() -> None:
     assert len(tracked._tracking_child_tracked_items) == 1
 
 
+def _stored_location(tracked: TrackedList, child: TrackedDict) -> object:
+    """Return where the list says ``child`` sits, as forwarding would report it."""
+    entry = tracked._tracking_child_tracked_items[child._tracking_uuid]
+    return tracked._tracking_child_location(entry)
+
+
 def _child_locations(tracked: TrackedList) -> list[object]:
-    """Return each child's stored location in list order, matched by identity."""
-    by_id = {id(e["item"]): e["location"] for e in tracked._tracking_child_tracked_items.values()}
-    return [by_id[id(child)] for child in tracked]
+    """Return each child's location in list order, matched by identity."""
+    return [_stored_location(tracked, child) for child in tracked]
 
 
 def test_tracked_list_sort_with_tracked_children_updates_locations() -> None:
@@ -548,8 +555,8 @@ def test_tracked_list_reverse_with_tracked_children_updates_locations() -> None:
     assert len(changes) == before + 1
     assert changes[-1].extra["action"] == "update"
     assert _child_locations(tracked) == [0, 1, 2]
-    assert tracked._tracking_child_tracked_items[first._tracking_uuid]["location"] == 2
-    assert tracked._tracking_child_tracked_items[second._tracking_uuid]["location"] == 1
+    assert _stored_location(tracked, first) == 2
+    assert _stored_location(tracked, second) == 1
 
 
 def test_tracked_list_child_change_after_reverse_reports_new_location() -> None:
@@ -591,7 +598,7 @@ def test_removing_one_duplicate_keeps_child_linked(how: str) -> None:
     parent, child = _duplicated()
     _remove_first_copy(parent, how)
     expected = 2 if how in ("set_int", "slice_set") else 1
-    assert parent._tracking_child_tracked_items[child._tracking_uuid]["location"] == expected
+    assert _stored_location(parent, child) == expected
     assert _forwarded(parent, child, 5) == 1
     assert _latest_change(parent).extra["location"].startswith(str(expected))
 
@@ -657,18 +664,19 @@ def test_tracked_list_setitem_over_none_still_works() -> None:
     assert len(tracked._tracking_child_tracked_items) == 1
 
 
-def test_tracked_list_front_mutations_skip_scan_without_children(
+def test_tracked_list_front_mutations_do_not_scan_without_children(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A list with no linked children does not scan its items to reindex locations."""
+    """A list with no linked children does not search its items for locations."""
     tracked = TrackedList([1, 2, 3])
     calls: list[int] = []
+    real = operator.indexOf
 
-    def spy() -> dict[str, object]:
+    def spy(items: Iterable[object], value: object) -> int:
         calls.append(1)
-        return {}
+        return real(items, value)
 
-    monkeypatch.setattr(tracked, "_tracking_present_child_locations", spy)
+    monkeypatch.setattr(operator, "indexOf", spy)
 
     tracked.insert(0, 0)
     tracked.pop(0)
@@ -677,14 +685,14 @@ def test_tracked_list_front_mutations_skip_scan_without_children(
     assert list(tracked) == [1, 2, 3]
 
 
-def test_tracked_list_insert_front_reindexes_children() -> None:
-    """Linked children still get their location refreshed after insert(0)."""
+def test_tracked_list_insert_front_moves_child_locations() -> None:
+    """Linked children report their shifted index after insert(0)."""
     tracked = TrackedList([{"a": 1}, {"b": 2}], tracking_auto_convert=True)
 
     tracked.insert(0, 5)
 
-    locations = sorted(c["location"] for c in tracked._tracking_child_tracked_items.values())
-    assert locations == [1, 2]
+    children = [item for item in tracked if isinstance(item, TrackedDict)]
+    assert [_stored_location(tracked, child) for child in children] == [1, 2]
 
 
 def _stored_locations(tracked: TrackedList) -> list[object]:
@@ -918,7 +926,7 @@ def test_tracked_list_shared_child_relocates_to_first_remaining_index() -> None:
 
     tracked[0] = 5
 
-    assert tracked._tracking_child_tracked_items[child._tracking_uuid]["location"] == 1
+    assert _stored_location(tracked, child) == 1
     child["s"] = 2
     assert _latest_change(tracked).extra["location"] == "1:s"
 

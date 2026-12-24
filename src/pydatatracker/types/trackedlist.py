@@ -45,6 +45,7 @@ from typing import Any, ClassVar, Self, SupportsIndex
 # 3rd Party
 # Project
 from ._trackbase import (
+    _SCALAR_TYPES,
     TrackBase,
     TrackingContext,
     _call_context,
@@ -148,34 +149,43 @@ class TrackedList(TrackBase, list):
         for index, value in enumerate(list(list.__iter__(self))):
             list.__setitem__(self, index, self._tracking_store_item(value, index))
 
-    def _tracking_present_child_locations(self) -> dict[str, Any]:
-        """Map each trackable item in the list to the index of its first occurrence.
+    def _tracking_held_values(self) -> Iterable[Any]:
+        """Return every item, one per occurrence."""
+        return list.__iter__(self)
+
+    def _tracking_child_location(self, entry: dict[str, Any]) -> Any:  # an index
+        """Return the index of the first occurrence of the child of ``entry``.
+
+        The index is found when asked and cached in the entry. A child held once is
+        trusted at its cached index while that index still holds it, so forwarding does
+        not scan a list nothing has moved in. Before the first occurrence is written
+        (a store the container has not yet completed) the stored location is returned
+        and not cached.
+
+        Args:
+            entry: The child's entry in ``_tracking_child_tracked_items``.
 
         Returns:
-            A dict of child ``_tracking_uuid`` to its first index in the list.
+            The first index holding the child.
 
         """
-        locations: dict[str, Any] = {}
-        for position, value in enumerate(list.__iter__(self)):
-            uuid = getattr(value, "_tracking_uuid", None)
-            if uuid is not None and uuid not in locations:
-                locations[uuid] = position
-        return locations
-
-    def _tracking_reindex_child_locations(self) -> None:
-        """Refresh each linked child's stored ``location`` to its current index.
-
-        Uses the first occurrence of each child. Children no longer in the list are
-        left untouched, so a child removed by the current mutation is still unlinked
-        by ``track_changes`` afterwards. Call this after any mutation that shifts items.
-
-        """
-        children = self._tracking_child_tracked_items
-        if not children:
-            return
-        for uuid, position in self._tracking_present_child_locations().items():
-            if uuid in children:
-                children[uuid]["location"] = position
+        if entry["count"] <= 0:
+            return entry["location"]
+        item = entry["item"]
+        cached = entry["location"]
+        if (
+            entry["count"] == 1
+            and type(cached) is int
+            and 0 <= cached < list.__len__(self)
+            and list.__getitem__(self, cached) is item
+        ):
+            return cached
+        try:
+            index = operator.indexOf(map(id, list.__iter__(self)), id(item))
+        except ValueError:
+            return cached
+        entry["location"] = index
+        return index
 
     @materialises_iterables(lambda index, *_: [1] if isinstance(index, slice) else [])
     @merges_trees
@@ -187,7 +197,7 @@ class TrackedList(TrackBase, list):
         An int index sets one item, converting it to a tracked value if necessary.
         A slice assigns an iterable, converting each new value, and is recorded as a
         single ``update`` whose location is ``repr(index)`` (for example
-        ``"slice(0, 2, None)"``); old items no longer in the list are unlinked.
+        ``"slice(0, 2, None)"``); old items no longer held are unlinked.
 
         Args:
             index: The index or slice at which to set the item(s).
@@ -217,7 +227,10 @@ class TrackedList(TrackBase, list):
             index += len(self)
 
         item = self._tracking_store_item(item, index)
+        # Read after the hook ran: a hook may have changed the list.
+        replaced = list.__getitem__(self, index)
         super().__setitem__(index, item)
+        self._tracking_release_child(replaced)
 
         if old_item is not None and old_item is not item:
             ctx.setdefault("removed_items", []).append(old_item)
@@ -251,10 +264,13 @@ class TrackedList(TrackBase, list):
         converted = self._tracking_store_items(
             (value, start + position * step) for position, value in enumerate(values)
         )
+        replaced = list(list.__getitem__(self, index))
         list.__setitem__(self, index, converted)
-        self._tracking_reindex_child_locations()
+        for old in replaced:
+            self._tracking_release_child(old)
 
-        removed = [old for old in old_items if not any(old is new for new in converted)]
+        kept = {id(new) for new in converted}
+        removed = [old for old in old_items if id(old) not in kept]
         if removed:
             ctx.setdefault("removed_items", []).extend(removed)
         ctx["action"] = "update"
@@ -288,7 +304,8 @@ class TrackedList(TrackBase, list):
         if isinstance(index, slice):
             old_items = list(list.__getitem__(self, index))
             super().__delitem__(index)
-            self._tracking_reindex_child_locations()
+            for old in old_items:
+                self._tracking_release_child(old)
             ctx.setdefault("removed_items", []).extend(old_items)
             ctx["action"] = "update"
             ctx["value"] = old_items
@@ -304,7 +321,7 @@ class TrackedList(TrackBase, list):
         if index < 0:
             index += len(self)
         super().__delitem__(index)
-        self._tracking_reindex_child_locations()
+        self._tracking_release_child(old_item)
 
         ctx.setdefault("removed_items", []).append(old_item)
         ctx["action"] = "update"
@@ -401,8 +418,9 @@ class TrackedList(TrackBase, list):
 
         ``n >= 1`` records an ``add`` for the new indexes (with ``multiplier``);
         ``n <= 0`` empties the list and records a ``remove`` that unlinks children.
-        Repeated children stay a single child entry. The ``_tracking_convert_item``
-        hook is not called: no new values are added, only existing ones repeated.
+        Repeated children stay a single child entry, whose occurrence count grows by
+        the repeats. The ``_tracking_convert_item`` hook is not called: no new values
+        are added, only existing ones repeated.
 
         Args:
             n: The repeat count.
@@ -425,16 +443,39 @@ class TrackedList(TrackBase, list):
         old_items = list(list.__iter__(self))
         if count <= 0:
             list.clear(self)
+            for old in old_items:
+                self._tracking_release_child(old)
             ctx["action"] = "remove"
             ctx["removed_items"] = old_items
             ctx["value"] = old_items
         else:
             list.__imul__(self, count)
+            if count > 1:
+                self._tracking_add_repeats(old_items, count - 1)
             ctx["action"] = "add"
             ctx["value"] = list(list.__iter__(self))[len(old_items) :]
             ctx["location"] = ",".join(str(i) for i in range(len(old_items), len(self)))
         ctx["multiplier"] = count
         return self
+
+    def _tracking_add_repeats(self, old_items: list[Any], extra: int) -> None:
+        """Count ``extra`` more occurrences of each trackable item in ``old_items``.
+
+        Args:
+            old_items: The items held before an in-place repeat.
+            extra: How many more times each occurrence is now held.
+
+        """
+        children = self._tracking_child_tracked_items
+        tally = self._tracking_unlinked_counts
+        for old in old_items:
+            if old.__class__ in _SCALAR_TYPES or not self._tracking_is_trackable(old):
+                continue
+            entry = children.get(old._tracking_uuid)
+            if entry is None:
+                tally[id(old)] = tally.get(id(old), 0) + extra
+            else:
+                entry["count"] += extra
 
     @merges_trees
     @check_lock
@@ -465,7 +506,6 @@ class TrackedList(TrackBase, list):
         clamped = max(index + length, 0) if index < 0 else min(index, length)
         item = self._tracking_store_item(item, clamped)
         super().insert(clamped, item)
-        self._tracking_reindex_child_locations()
 
         ctx["action"] = "add"
         ctx["value"] = item
@@ -499,9 +539,9 @@ class TrackedList(TrackBase, list):
         stored = self[index] if index is not None else None
 
         super().remove(item)
-        self._tracking_reindex_child_locations()
 
         if index is not None:
+            self._tracking_release_child(stored)
             ctx.setdefault("removed_items", []).append(stored)
 
         ctx["action"] = "remove"
@@ -540,7 +580,7 @@ class TrackedList(TrackBase, list):
         passed_index = index
         actual_index = index + len(self) if index < 0 else index
         item = super().pop(index)
-        self._tracking_reindex_child_locations()
+        self._tracking_release_child(item)
 
         ctx.setdefault("removed_items", []).append(item)
         ctx["action"] = "remove"
@@ -566,10 +606,13 @@ class TrackedList(TrackBase, list):
         ctx = _call_context(self)
         if not list.__len__(self):
             return  # no-op: records nothing
-        for item in self:
+        old_items = list(list.__iter__(self))
+        for item in old_items:
             ctx.setdefault("removed_items", []).append(item)
 
         super().clear()
+        for item in old_items:
+            self._tracking_release_child(item)
 
         ctx["action"] = "remove"
 
@@ -580,7 +623,6 @@ class TrackedList(TrackBase, list):
         if all(a is b for a, b in zip(items, reordered, strict=True)):
             return  # no-op: records nothing
         list.__setitem__(self, slice(None), reordered)
-        self._tracking_reindex_child_locations()
 
         ctx["action"] = "update"
         ctx["value"] = order
@@ -592,7 +634,8 @@ class TrackedList(TrackBase, list):
         """Sort the tracked list.
 
         This method sorts the tracked list in place, updating the tracking context
-        with the action details. It also updates the indices of tracked child items.
+        with the action details. A child's index is found when asked, so nothing is
+        updated here.
 
         A real reorder records one ``update`` entry whose ``value`` is the permutation:
         the old indexes in their new order, so ``new = [old[i] for i in value]``, and whose
@@ -628,8 +671,8 @@ class TrackedList(TrackBase, list):
         """Reverse the tracked list.
 
         This method reverses the order of items in the tracked list, updating the
-        tracking context with the action details. It also updates the indices of
-        tracked child items. The entry's ``value`` is the permutation, as for ``sort``.
+        tracking context with the action details. A child's index is found when asked,
+        so nothing is updated here. The entry's ``value`` is the permutation, as for ``sort``.
 
         Example:
             >>> tracked_list = TrackedList([1, 2, 3])

@@ -41,12 +41,13 @@ Classes:
 """
 
 # Standard Library
-from collections.abc import Hashable, Iterator
+from collections.abc import Hashable, Iterable, Iterator
 from typing import Any, ClassVar, Self
 
 # 3rd Party
 # Project
 from ._trackbase import (
+    _SCALAR_TYPES,
     TrackBase,
     _call_context,
     _TrackingKind,
@@ -152,19 +153,47 @@ class TrackedDict(TrackBase, dict):
         for key, value in list(dict.items(self)):
             dict.__setitem__(self, key, self._tracking_store_item(value, key))
 
-    def _tracking_present_child_locations(self) -> dict[str, Any]:
-        """Map each trackable value in the dict to the first key holding it.
+    def _tracking_held_values(self) -> Iterable[Any]:
+        """Return every value, one per key."""
+        return dict.values(self)
 
-        Returns:
-            A dict of child ``_tracking_uuid`` to its first key in insertion order.
+    def _tracking_link_stored_value(self, value: Any, location: Any) -> None:
+        """Count one stored occurrence, flagging a child whose first key may have moved.
+
+        A child already linked that is stored under a key already in the dict, or while
+        it had no occurrence left, may now be first at a different key than its
+        recorded location. It is flagged for a rescan the next time its location is
+        fixed. A new key goes last, so it cannot become the first occurrence.
+
+        Args:
+            value: The stored value.
+            location: The key it is stored under.
 
         """
-        locations: dict[str, Any] = {}
+        if value.__class__ not in _SCALAR_TYPES and self._tracking_is_trackable(value):
+            entry = self._tracking_child_tracked_items.get(value._tracking_uuid)
+            if entry is not None and (entry["count"] <= 0 or dict.__contains__(self, location)):
+                entry["rescan"] = True
+        super()._tracking_link_stored_value(value, location)
+
+    def _tracking_relocate_child(self, entry: dict[str, Any]) -> None:
+        """Point a still-held child at the first key holding it, scanning only if needed.
+
+        The scan runs when the entry is flagged for one or its recorded key no longer
+        holds the child.
+
+        Args:
+            entry: The child's entry in ``_tracking_child_tracked_items``.
+
+        """
+        item = entry["item"]
+        if not entry["rescan"] and dict.get(self, entry["location"], _MISSING) is item:
+            return
         for key, value in dict.items(self):
-            uuid = getattr(value, "_tracking_uuid", None)
-            if uuid is not None and uuid not in locations:
-                locations[uuid] = key
-        return locations
+            if value is item:
+                entry["location"] = key
+                break
+        entry["rescan"] = False
 
     @check_lock
     @track_changes
@@ -194,6 +223,7 @@ class TrackedDict(TrackBase, dict):
             old_item = None
 
         super().__delitem__(key)
+        self._tracking_release_child(old_item)
 
         if old_item is not None:
             ctx.setdefault("removed_items", []).append(old_item)
@@ -229,7 +259,10 @@ class TrackedDict(TrackBase, dict):
         old_item: Any = dict.__getitem__(self, key) if action == "update" else None
 
         value = self._tracking_store_item(value, key)
+        # Read after the hook ran: a hook may have changed the dict.
+        replaced = dict.get(self, key, _MISSING)
         super().__setitem__(key, value)
+        self._tracking_release_child(replaced, relocate=replaced is not value)
         if old_item is not None and old_item is not value:
             ctx.setdefault("removed_items", []).append(old_item)
 
@@ -272,6 +305,7 @@ class TrackedDict(TrackBase, dict):
                 raise KeyError(key)
             return default  # no-op: leave "action" unset so nothing is recorded
         value = super().pop(key)
+        self._tracking_release_child(value)
         ctx.setdefault("removed_items", []).append(value)
         ctx["value"] = value
 
@@ -302,6 +336,7 @@ class TrackedDict(TrackBase, dict):
         """
         ctx = _call_context(self)
         key, value = super().popitem()
+        self._tracking_release_child(value)
 
         ctx["action"] = "remove"
         ctx.setdefault("removed_items", []).append(value)
@@ -338,16 +373,22 @@ class TrackedDict(TrackBase, dict):
         if len(args) > 1:
             raise TypeError(f"update expected at most 1 argument, got {len(args)}")
         removed_items: list[Hashable] = []
+        replaced: list[Any] = []
         transformed_data: dict[Hashable, Any] = {}
         incoming = dict(*args, **kwargs)
         converted_values = self._tracking_store_items(
             (value, key) for key, value in incoming.items()
         )
         for key, converted in zip(incoming, converted_values, strict=True):
-            if key in self and self[key] is not converted:
-                removed_items.append(self[key])
+            if key in self:
+                old = dict.__getitem__(self, key)
+                replaced.append(old)
+                if old is not converted:
+                    removed_items.append(old)
             transformed_data[key] = converted
         super().update(transformed_data)
+        for old in replaced:
+            self._tracking_release_child(old)
 
         ctx["action"] = "update"
         ctx["removed_items"] = removed_items
@@ -384,8 +425,12 @@ class TrackedDict(TrackBase, dict):
 
         if key in self:
             return dict.__getitem__(self, key)  # no-op: records nothing
-        default = self._tracking_store_item(default, key)
+        default = converted_default = self._tracking_store_item(default, key)
+        # A hook may have set the key itself; then the converted default is not stored.
+        hook_set_key = dict.__contains__(self, key)
         default = super().setdefault(key, default)
+        if hook_set_key:
+            self._tracking_release_child(converted_default)
 
         ctx["action"] = "update"
         ctx["location"] = key
@@ -413,10 +458,13 @@ class TrackedDict(TrackBase, dict):
         ctx = _call_context(self)
         if not dict.__len__(self):
             return  # no-op: records nothing
-        for item in self:
-            ctx.setdefault("removed_items", []).append(self[item])
+        old_items = list(dict.values(self))
+        for item in old_items:
+            ctx.setdefault("removed_items", []).append(item)
 
         super().clear()
+        for item in old_items:
+            self._tracking_release_child(item)
 
         ctx["action"] = "remove"
 
