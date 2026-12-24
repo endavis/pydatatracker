@@ -306,7 +306,6 @@ class _ChildLinkMixin(_Members):
         location: str | None,
         trackable_item: "TrackBase",
         sync_lock: bool = False,
-        final: bool = False,
     ) -> None:
         """Register a child, merge its tree lock with this one and forward from it.
 
@@ -321,15 +320,9 @@ class _ChildLinkMixin(_Members):
                 state should differ (before the child is observed, so the entry is
                 not forwarded). Copy restoration leaves it False so lock state is
                 restored as data.
-            final: Wait for the locks even while holding another (settling a deferred
-                link).
 
         """
-        held = (
-            self._tracking_acquire_for_link(trackable_item, True)
-            if final
-            else self._tracking_acquire_for_link(trackable_item)
-        )
+        held = self._tracking_acquire_for_link(trackable_item)
         if held is _MUST_WAIT:
             _defer_link(self, trackable_item, location, sync_lock)
             return
@@ -387,7 +380,7 @@ class _ChildLinkMixin(_Members):
         A counted store is linked only if this container still holds the value
         unlinked: a call that failed, or a removal since, took the tally away. A value
         that now closes a cycle stays tallied. A child some other store linked meanwhile
-        takes the tally into its count.
+        has no tally left: linking moved it into the count.
 
         Args:
             record: The link ``_defer_link`` recorded.
@@ -397,19 +390,11 @@ class _ChildLinkMixin(_Members):
         tally = self._tracking_unlinked_counts
         if record.counted and tally.get(id(child), 0) <= 0:
             return
-        held = self._tracking_acquire_for_link(child, final=True)
-        if held is _MUST_WAIT:  # pragma: no cover  # ``final`` never defers
-            raise RuntimeError("a final link was deferred")
+        # Never ``_MUST_WAIT``: this thread is outside every call and holds neither tree.
+        held = self._tracking_acquire_for_link(child)
         try:
             if record.counted:
-                waiting = tally.get(id(child), 0)
-                if waiting <= 0:
-                    return
-                entry = self._tracking_child_tracked_items.get(child._tracking_uuid)
-                if entry is not None:
-                    tally.pop(id(child), None)
-                    entry["count"] += waiting
-                    entry["rescan"] = True
+                if tally.get(id(child), 0) <= 0:
                     return
                 if child is self or child._tracking_reaches(self):
                     if child is not self:

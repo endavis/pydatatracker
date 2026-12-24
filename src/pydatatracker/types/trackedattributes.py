@@ -192,7 +192,6 @@ class TrackedAttr(TrackBase):
         self._tracking_link_stored_value(value, attribute_name)
         object.__setattr__(self, attribute_name, value)
         self._tracking_attributes_to_monitor.append(attribute_name)
-        self._tracking_recount_child(value)
         self._tracking_original_values[attribute_name] = value
 
     def _tracking_is_tracking_attribute(self, attribute_name: str) -> bool:
@@ -267,8 +266,7 @@ class TrackedAttr(TrackBase):
             else:
                 tally.pop(id(value), None)
         else:
-            entry["count"] = held
-            tally.pop(id(value), None)
+            entry["count"] = held  # linking took the value off the tally
 
     def _tracking_count_held(self) -> None:
         """Count the monitored attributes holding each trackable value after a restore."""
@@ -421,7 +419,7 @@ class TrackedAttr(TrackBase):
                 method=method,
                 location=f"{attribute_name}",
                 value=new_value,
-                attribute_locked=self._tracking_is_locked_attribute(attribute_name),
+                attribute_locked=False,  # a locked attribute refused the assignment
                 data_pre_change=None,
                 data_post_change=getattr(self, attribute_name),
             )
@@ -433,7 +431,7 @@ class TrackedAttr(TrackBase):
             location=f"{attribute_name}",
             value=new_value,
             old_value=original_value,
-            attribute_locked=self._tracking_is_locked_attribute(attribute_name),
+            attribute_locked=False,
             data_pre_change=original_value,
             data_post_change=getattr(self, attribute_name),
         )
@@ -540,31 +538,31 @@ class TrackedAttr(TrackBase):
             _run_lock_notifications(self, pending, "lock()")
 
     def _tracking_lock_attribute_flags(
-        self, attribute_name: str, seen: set[int], forward: bool = True
+        self, attribute_name: str, seen: set[int]
     ) -> list[Callable[[], None]]:
         """Set the flags for one attribute and its value; run no user code.
 
         Args:
             attribute_name: The name of the attribute to lock.
             seen: ids of nodes already visited.
-            forward: Whether the attribute's entry reaches the parents. A whole-object
-                ``tracking_lock()`` passes False: its own entry is the summary the parents get.
 
         Returns:
             The pending change-entry notifications.
 
         """
-        return _run_flags(self._tracking_lock_attribute_flag_steps(attribute_name, seen, forward))
+        steps = self._tracking_lock_attribute_flag_steps(attribute_name, seen, forward=True)
+        return _run_flags(steps)
 
     def _tracking_lock_attribute_flag_steps(
-        self, attribute_name: str, seen: set[int], forward: bool = True
+        self, attribute_name: str, seen: set[int], *, forward: bool
     ) -> _FlagSteps:
         """``_tracking_lock_attribute_flags`` as a generator; see ``_run_flags``.
 
         Args:
             attribute_name: The name of the attribute to lock.
             seen: ids of nodes already visited.
-            forward: As for ``_tracking_lock_attribute_flags``.
+            forward: Whether the attribute's entry reaches the parents. A whole-object
+                ``tracking_lock()`` passes False: its own entry is the summary the parents get.
 
         Returns:
             The pending change-entry notifications, through ``StopIteration.value``.
@@ -612,31 +610,31 @@ class TrackedAttr(TrackBase):
             _run_lock_notifications(self, pending, "unlock()")
 
     def _tracking_unlock_attribute_flags(
-        self, attribute_name: str, seen: set[int], forward: bool = True
+        self, attribute_name: str, seen: set[int]
     ) -> list[Callable[[], None]]:
         """Clear the flags for one attribute and its value; run no user code.
 
         Args:
             attribute_name: The name of the attribute to unlock.
             seen: ids of nodes already visited.
-            forward: Whether the attribute's entry reaches the parents. A whole-object
-                ``tracking_unlock()`` passes False: its own entry is the summary the parents get.
 
         Returns:
             The pending change-entry notifications.
 
         """
-        return _run_flags(self._tracking_unlock_attribute_flag_steps(attribute_name, seen, forward))
+        steps = self._tracking_unlock_attribute_flag_steps(attribute_name, seen, forward=True)
+        return _run_flags(steps)
 
     def _tracking_unlock_attribute_flag_steps(
-        self, attribute_name: str, seen: set[int], forward: bool = True
+        self, attribute_name: str, seen: set[int], *, forward: bool
     ) -> _FlagSteps:
         """``_tracking_unlock_attribute_flags`` as a generator; see ``_run_flags``.
 
         Args:
             attribute_name: The name of the attribute to unlock.
             seen: ids of nodes already visited.
-            forward: As for ``_tracking_unlock_attribute_flags``.
+            forward: Whether the attribute's entry reaches the parents. A whole-object
+                ``tracking_unlock()`` passes False: its own entry is the summary the parents get.
 
         Returns:
             The pending change-entry notifications, through ``StopIteration.value``.

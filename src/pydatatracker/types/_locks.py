@@ -494,7 +494,7 @@ class _LinkLockMixin(_Members):
         """Replace the lock of this container's root group (tests install their own)."""
         self._tracking_group.root().lock = lock
 
-    def _tracking_acquire_for_link(self, child: "TrackBase", final: bool = False) -> list[Any]:
+    def _tracking_acquire_for_link(self, child: "TrackBase") -> list[Any]:
         """Hold the locks needed to link ``child`` here and merge their trees into one.
 
         A group this thread already holds is taken first, so the lock the caller is
@@ -504,12 +504,11 @@ class _LinkLockMixin(_Members):
         This thread never waits for a second tree lock while it holds one. With a lock
         held, or inside a tracked call, the other group is only tried: when it is busy
         nothing is taken and ``_MUST_WAIT`` is returned, and the caller defers the link. A
-        thread that holds nothing, or ``final``, waits for the two groups in ``id`` order
+        thread that holds nothing waits for the two groups in ``id`` order
         of their locks.
 
         Args:
             child: The container to link.
-            final: Wait even while holding a lock (settling a deferred link).
 
         Returns:
             The groups to release, in acquire order, or ``_MUST_WAIT`` (an empty list that
@@ -532,7 +531,7 @@ class _LinkLockMixin(_Members):
                 order = [child_group, parent_group]
             else:
                 order = sorted((parent_group, child_group), key=lambda group: id(group.lock))
-            if final or not (parent_owned or child_owned or _calls.stack or _calls.scopes):
+            if not (parent_owned or child_owned or _calls.stack or _calls.scopes):
                 _acquire_in_order(order)
             else:
                 taken: list[_LockGroup] = []

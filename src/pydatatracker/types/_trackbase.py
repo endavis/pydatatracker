@@ -73,6 +73,7 @@ from ._deprecated import (
     _REMOVAL_RELEASE,
     _RENAMED_HOOKS,
     _RENAMED_METHODS,
+    _WARNING_SKIPS,
     _adopt_from_mixin,
     _deprecated_alias,
     _is_deprecated_alias,
@@ -122,7 +123,6 @@ from ._pipeline import (
     _contains,
     _covering_scope,
     _Delivery,
-    _location_text,
     _run_tracked,
     _same_value,
     track_changes,
@@ -153,6 +153,7 @@ __all__ = [
     "_TREE_MISSING",
     "_UNLOCKED_BODIES",
     "_WAITING_KEY",
+    "_WARNING_SKIPS",
     "TrackBase",
     "TrackingContext",
     "_BuiltinMethodRef",
@@ -186,7 +187,6 @@ __all__ = [
     "_deprecated_alias",
     "_get_ident",
     "_is_deprecated_alias",
-    "_location_text",
     "_lock_owned",
     "_materialisation",
     "_observer_key",
@@ -332,7 +332,7 @@ def _resolve_renamed_names(cls: type) -> None:
                 f"Override {new!r} instead.",
                 DeprecationWarning,
                 stacklevel=2,
-                skip_file_prefixes=(_PACKAGE_DIR,),
+                skip_file_prefixes=tuple(_WARNING_SKIPS),
             )
 
 

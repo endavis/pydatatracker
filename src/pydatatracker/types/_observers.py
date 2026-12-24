@@ -325,7 +325,8 @@ class _ObserverMixin(_Members):
         if not failures:
             return
         if change_log_entry is None:  # pragma: no cover  # a driven delivery has its entry
-            raise failures[0]
+            # Equivalent mutants (#261): Never reached; the check is there for the type checker.
+            raise failures[0]  # pragma: no mutate
         note = (
             f"raised by an observer of change entry {change_log_entry.uuid} "
             f"(action={change_log_entry.action}); the mutation and the "

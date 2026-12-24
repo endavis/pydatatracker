@@ -78,12 +78,10 @@ def _call_journal(owner: Any) -> "list[tuple[Any, Any, Any]] | None":
         The journal list, or None when no tracked call is running on ``owner``.
 
     """
-    stack = getattr(_calls, "stack", None)
-    if stack:
-        for frame in reversed(stack):
-            if frame[0] is owner:
-                journal: list[tuple[Any, Any, Any]] = frame[2]
-                return journal
+    for frame in reversed(_calls.stack):
+        if frame[0] is owner:
+            journal: list[tuple[Any, Any, Any]] = frame[2]
+            return journal
     return None
 
 
@@ -104,7 +102,7 @@ def _call_context(owner: Any) -> TrackingContext:
         RuntimeError: If no tracked call is running on ``owner`` in this thread.
 
     """
-    stack = getattr(_calls, "stack", None)
+    stack = _calls.stack
     if stack and stack[-1][0] is owner:
         context: TrackingContext = stack[-1][1]
         return context
