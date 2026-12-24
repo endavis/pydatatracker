@@ -33,6 +33,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   outside the package instead of a line inside `changelog.py`, and the recorded stack skips the
   package's own frames, so its 25-frame limit counts caller frames only (#219).
   `add_to_ignore_in_stack` is now documented in the debugging guide.
+- A former parent no longer records an entry for a container it has stopped holding, for example
+  when an observer unlinks the child during the notification round (#212). Each tracked call also
+  keeps its own change context, so a nested call, or a call from another thread that enters after
+  an observer unlinked the object, can no longer wipe it and produce an entry with no action,
+  location or value.
 - A stored or removed value whose `repr()` raises no longer leaves the container changed with no
   change entry and no observer notification (#196). The entry records a placeholder such as
   `<unrepresentable Handle: ValueError>`, and snapshots and the `init` entry do the same.

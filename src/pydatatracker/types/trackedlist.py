@@ -44,7 +44,15 @@ from typing import Any, ClassVar, Self, SupportsIndex
 
 # 3rd Party
 # Project
-from ._trackbase import TrackBase, _TrackingKind, check_lock, merges_trees, track_changes
+from ._trackbase import (
+    TrackBase,
+    TrackingContext,
+    _call_context,
+    _TrackingKind,
+    check_lock,
+    merges_trees,
+    track_changes,
+)
 
 
 class TrackedList(TrackBase, list):
@@ -183,8 +191,9 @@ class TrackedList(TrackBase, list):
             ValueError: If an extended slice is assigned a sequence of the wrong size.
 
         """
+        ctx = _call_context(self)
         if isinstance(index, slice):
-            self._tracking_set_slice(index, item)
+            self._tracking_set_slice(ctx, index, item)
             return
 
         if not isinstance(index, int):
@@ -202,12 +211,12 @@ class TrackedList(TrackBase, list):
         super().__setitem__(index, item)
 
         if old_item is not None and old_item is not item:
-            self._tracking_context.setdefault("removed_items", []).append(old_item)
-        self._tracking_context["action"] = "update"
-        self._tracking_context["value"] = item
-        self._tracking_context["location"] = index
+            ctx.setdefault("removed_items", []).append(old_item)
+        ctx["action"] = "update"
+        ctx["value"] = item
+        ctx["location"] = index
 
-    def _tracking_set_slice(self, index: slice, items: Iterable) -> None:
+    def _tracking_set_slice(self, ctx: TrackingContext, index: slice, items: Iterable) -> None:
         """Assign ``items`` to a slice and fill the tracking context.
 
         The values are snapshotted first, so ``tl[:] = tl`` and generators are safe.
@@ -238,10 +247,10 @@ class TrackedList(TrackBase, list):
 
         removed = [old for old in old_items if not any(old is new for new in converted)]
         if removed:
-            self._tracking_context.setdefault("removed_items", []).extend(removed)
-        self._tracking_context["action"] = "update"
-        self._tracking_context["value"] = converted
-        self._tracking_context["location"] = repr(index)
+            ctx.setdefault("removed_items", []).extend(removed)
+        ctx["action"] = "update"
+        ctx["value"] = converted
+        ctx["location"] = repr(index)
 
     @check_lock
     @track_changes
@@ -265,14 +274,15 @@ class TrackedList(TrackBase, list):
             >>> del tracked_list[5]  # Raises IndexError
 
         """
+        ctx = _call_context(self)
         if isinstance(index, slice):
             old_items = list(list.__getitem__(self, index))
             super().__delitem__(index)
             self._tracking_reindex_child_locations()
-            self._tracking_context.setdefault("removed_items", []).extend(old_items)
-            self._tracking_context["action"] = "update"
-            self._tracking_context["value"] = old_items
-            self._tracking_context["location"] = repr(index)
+            ctx.setdefault("removed_items", []).extend(old_items)
+            ctx["action"] = "update"
+            ctx["value"] = old_items
+            ctx["location"] = repr(index)
             return
 
         if not isinstance(index, int):
@@ -284,10 +294,10 @@ class TrackedList(TrackBase, list):
         super().__delitem__(index)
         self._tracking_reindex_child_locations()
 
-        self._tracking_context.setdefault("removed_items", []).append(old_item)
-        self._tracking_context["action"] = "update"
-        self._tracking_context["value"] = old_item
-        self._tracking_context["location"] = index
+        ctx.setdefault("removed_items", []).append(old_item)
+        ctx["action"] = "update"
+        ctx["value"] = old_item
+        ctx["location"] = index
 
     @merges_trees
     @check_lock
@@ -308,13 +318,14 @@ class TrackedList(TrackBase, list):
             >>> tracked_list.append('a')  # Append is tracked
 
         """
+        ctx = _call_context(self)
         index = len(self)
         item = self._tracking_store_item(item, index)
         super().append(item)
 
-        self._tracking_context["action"] = "add"
-        self._tracking_context["value"] = item
-        self._tracking_context["location"] = index
+        ctx["action"] = "add"
+        ctx["value"] = item
+        ctx["location"] = index
 
     @merges_trees
     @check_lock
@@ -336,6 +347,7 @@ class TrackedList(TrackBase, list):
             >>> tracked_list.extend(['a', 'b'])  # Extend is tracked
 
         """
+        ctx = _call_context(self)
         items = list(items)
         count = len(self)
         new_data = self._tracking_store_items(
@@ -349,9 +361,9 @@ class TrackedList(TrackBase, list):
         locations = [str(i) for i in range(current_leng - extend_length, current_leng)]
         location = ",".join(locations)
 
-        self._tracking_context["action"] = "add"
-        self._tracking_context["value"] = new_data
-        self._tracking_context["location"] = location
+        ctx["action"] = "add"
+        ctx["value"] = new_data
+        ctx["location"] = location
 
     def __iadd__(self, other: Iterable) -> Self:  # type: ignore[misc]
         """Extend the list in place (``+=``) through :meth:`extend`.
@@ -389,21 +401,20 @@ class TrackedList(TrackBase, list):
             TypeError: If ``n`` is not an integer (nothing is mutated).
 
         """
+        ctx = _call_context(self)
         count = operator.index(n)
         old_items = list(list.__iter__(self))
         if count <= 0:
             list.clear(self)
-            self._tracking_context["action"] = "remove"
-            self._tracking_context["removed_items"] = old_items
-            self._tracking_context["value"] = old_items
+            ctx["action"] = "remove"
+            ctx["removed_items"] = old_items
+            ctx["value"] = old_items
         else:
             list.__imul__(self, count)
-            self._tracking_context["action"] = "add"
-            self._tracking_context["value"] = list(list.__iter__(self))[len(old_items) :]
-            self._tracking_context["location"] = ",".join(
-                str(i) for i in range(len(old_items), len(self))
-            )
-        self._tracking_context["multiplier"] = count
+            ctx["action"] = "add"
+            ctx["value"] = list(list.__iter__(self))[len(old_items) :]
+            ctx["location"] = ",".join(str(i) for i in range(len(old_items), len(self)))
+        ctx["multiplier"] = count
         return self
 
     @merges_trees
@@ -429,15 +440,16 @@ class TrackedList(TrackBase, list):
             >>> tracked_list.insert(5, 'a')  # Insert is tracked
 
         """
+        ctx = _call_context(self)
         length = len(self)
         clamped = max(index + length, 0) if index < 0 else min(index, length)
         item = self._tracking_store_item(item, clamped)
         super().insert(clamped, item)
         self._tracking_reindex_child_locations()
 
-        self._tracking_context["action"] = "add"
-        self._tracking_context["value"] = item
-        self._tracking_context["location"] = clamped
+        ctx["action"] = "add"
+        ctx["value"] = item
+        ctx["location"] = clamped
 
     @check_lock
     @track_changes
@@ -459,6 +471,7 @@ class TrackedList(TrackBase, list):
             >>> tracked_list.remove(5)  # Raises ValueError
 
         """
+        ctx = _call_context(self)
         try:
             index = super().index(item)
         except ValueError:
@@ -469,11 +482,11 @@ class TrackedList(TrackBase, list):
         self._tracking_reindex_child_locations()
 
         if index is not None:
-            self._tracking_context.setdefault("removed_items", []).append(stored)
+            ctx.setdefault("removed_items", []).append(stored)
 
-        self._tracking_context["action"] = "remove"
-        self._tracking_context["value"] = item
-        self._tracking_context["location"] = index
+        ctx["action"] = "remove"
+        ctx["value"] = item
+        ctx["location"] = index
 
     @check_lock
     @track_changes
@@ -502,16 +515,17 @@ class TrackedList(TrackBase, list):
             >>> tracked_list.pop(5)  # Raises IndexError
 
         """
+        ctx = _call_context(self)
         passed_index = index
         actual_index = index + len(self) if index < 0 else index
         item = super().pop(index)
         self._tracking_reindex_child_locations()
 
-        self._tracking_context.setdefault("removed_items", []).append(item)
-        self._tracking_context["action"] = "remove"
-        self._tracking_context["value"] = item
-        self._tracking_context["location"] = actual_index
-        self._tracking_context["passed_index"] = passed_index
+        ctx.setdefault("removed_items", []).append(item)
+        ctx["action"] = "remove"
+        ctx["value"] = item
+        ctx["location"] = actual_index
+        ctx["passed_index"] = passed_index
 
         return item
 
@@ -528,16 +542,17 @@ class TrackedList(TrackBase, list):
             >>> tracked_list.clear()  # Clear is tracked
 
         """
+        ctx = _call_context(self)
         if not list.__len__(self):
             return  # no-op: records nothing
         for item in self:
-            self._tracking_context.setdefault("removed_items", []).append(item)
+            ctx.setdefault("removed_items", []).append(item)
 
         super().clear()
 
-        self._tracking_context["action"] = "remove"
+        ctx["action"] = "remove"
 
-    def _tracking_apply_permutation(self, order: "list[int]") -> None:
+    def _tracking_apply_permutation(self, ctx: TrackingContext, order: "list[int]") -> None:
         """Reorder in place by ``order`` and record it; record nothing if no item moves."""
         items = list(list.__iter__(self))
         reordered = [items[i] for i in order]
@@ -546,9 +561,9 @@ class TrackedList(TrackBase, list):
         list.__setitem__(self, slice(None), reordered)
         self._tracking_reindex_child_locations()
 
-        self._tracking_context["action"] = "update"
-        self._tracking_context["value"] = order
-        self._tracking_context["location"] = ",".join(str(i) for i in range(len(order)))
+        ctx["action"] = "update"
+        ctx["value"] = order
+        ctx["location"] = ",".join(str(i) for i in range(len(order)))
 
     @check_lock
     @track_changes
@@ -573,13 +588,14 @@ class TrackedList(TrackBase, list):
             >>> tracked_list.sort(reverse=True)  # Sort is tracked
 
         """
+        ctx = _call_context(self)
         items = list(list.__iter__(self))
         order = sorted(
             range(len(items)),
             key=(lambda i: key(items[i])) if key is not None else items.__getitem__,
             reverse=reverse,
         )
-        self._tracking_apply_permutation(order)
+        self._tracking_apply_permutation(ctx, order)
 
     @check_lock
     @track_changes
@@ -595,7 +611,8 @@ class TrackedList(TrackBase, list):
             >>> tracked_list.reverse()  # Reverse is tracked
 
         """
-        self._tracking_apply_permutation(list(range(list.__len__(self) - 1, -1, -1)))
+        ctx = _call_context(self)
+        self._tracking_apply_permutation(ctx, list(range(list.__len__(self) - 1, -1, -1)))
 
     def copy(self, untracked: bool = True) -> "list[Any]":
         """Return a copy of the list; this is a read.

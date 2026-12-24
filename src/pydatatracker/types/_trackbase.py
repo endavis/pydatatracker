@@ -228,13 +228,45 @@ def check_lock(method: Callable[..., Any]) -> Callable[..., Any]:
     return wrapper
 
 
+TrackingContext = dict[str, Any]
+"""One tracked call's change details: ``action``, ``value``, ``location``, and so on."""
+
+
+_calls = threading.local()
+"""Per-thread stack of ``(owner, context)`` for the tracked calls now running."""
+
+
+def _call_context(owner: Any) -> TrackingContext:
+    """Return the context of the tracked call running on ``owner`` in this thread.
+
+    A method body calls this once, as its first statement, and uses the result
+    from then on. Each call has its own dict, so a nested call, an observer that
+    mutates the same object, or another thread cannot reset it.
+
+    Args:
+        owner: The instance whose tracked method is running.
+
+    Returns:
+        The running call's context.
+
+    Raises:
+        RuntimeError: If no tracked call is running on ``owner`` in this thread.
+
+    """
+    stack = getattr(_calls, "stack", None)
+    if stack and stack[-1][0] is owner:
+        context: TrackingContext = stack[-1][1]
+        return context
+    raise RuntimeError("a tracked method body ran outside its tracked call")
+
+
 def track_changes(method: Callable[..., Any]) -> Callable[..., Any]:
     """Track changes made to an object.
 
     This decorator wraps a method to monitor changes to the object.
-    It resets the tracking context, captures the state before and after
-    the method execution, and logs any changes, including removed items and
-    updates to tracked objects.
+    It gives each call its own tracking context (see ``_call_context``), captures
+    the state before and after the method execution, and logs any changes,
+    including removed items and updates to tracked objects.
 
     The wrapper takes the tree lock itself. Under ``check_lock`` the lock-free
     body runs instead, inside the lock ``check_lock`` holds.
@@ -287,19 +319,25 @@ def _run_tracked(self: Any, method: Callable[..., Any], args: Any, kwargs: Any) 
     ]:
         data_pre_change = safe_repr(self)
 
-    self._tracking_context = {}
+    # This call's own context: the body fills it, nothing else can reach it.
+    ctx: TrackingContext = {}
 
-    # Call the original method
-    result = method(self, *args, **kwargs)
+    stack = getattr(_calls, "stack", None)
+    if stack is None:
+        stack = _calls.stack = []
+    stack.append((self, ctx))
+    try:
+        result = method(self, *args, **kwargs)
+    finally:
+        stack.pop()
 
-    # Check if the object has a tracking_context attribute (for tracking changes)
-    if self._tracking_context and "action" in self._tracking_context:
-        if "removed_items" in self._tracking_context:
+    if "action" in ctx:
+        if "removed_items" in ctx:
             # A removed child still held under another index or key stays
             # linked and is relocated; only children no longer held are unlinked.
             present: dict[str, Any] | None = None
             handled: set[int] = set()
-            for olditem in self._tracking_context["removed_items"]:
+            for olditem in ctx["removed_items"]:
                 if not self._tracking_is_trackable(olditem) or id(olditem) in handled:
                     continue
                 # Equivalent mutants (#180): A repeat visit is idempotent, so a set that skips none
@@ -318,12 +356,10 @@ def _run_tracked(self: Any, method: Callable[..., Any], args: Any, kwargs: Any) 
             "TrackedDict",
             "TrackedList",
         ]:
-            self._tracking_context["data_pre_change"] = data_pre_change
-            self._tracking_context["data_post_change"] = safe_repr(self)
-        self._tracking_context["method"] = method.__name__
-        self._tracking_create_change_locked(**self._tracking_context)
-
-    self._tracking_context = {}
+            ctx["data_pre_change"] = data_pre_change
+            ctx["data_post_change"] = safe_repr(self)
+        ctx["method"] = method.__name__
+        self._tracking_create_change_locked(**ctx)
 
     return result
 
@@ -405,7 +441,6 @@ _TRACKING_RUNTIME_KEYS: frozenset[str] = frozenset(
         "_tracking_tree_lock",
         "_tracking_uuid",
         "_tracking_observers",
-        "_tracking_context",
         "_tracking_change_uuids",
         "_tracking_changes",
         "_tracking_created",
@@ -570,8 +605,6 @@ class TrackBase:
         self._tracking_tree_lock: threading.RLock = threading.RLock()
         self._tracking_uuid = _new_id()
         self._tracking_observers: dict[int, list[_ObserverRef]] = {}
-        # Equivalent mutants (#180): Rebound to {} by _run_tracked before any read or write.
-        self._tracking_context: dict[str, Any] = {}  # pragma: no mutate
         self._tracking_change_uuids: set[str] = set()
         self._tracking_created = datetime.datetime.now(datetime.UTC)
         self._tracking_child_tracked_items: dict[str, Any] = {}
@@ -1270,7 +1303,9 @@ class TrackBase:
 
         An entry that came from a linked child is first copied and re-homed under this
         object: the child's location is added to the tree and prefixed to
-        ``extra["location"]``. The (possibly re-homed) entry is then recorded here,
+        ``extra["location"]``. An entry from a source that is neither this object nor
+        a current child is dropped: nothing is recorded or notified. The (possibly
+        re-homed) entry is then recorded here,
         which is a no-op for an entry this object created itself, and passed on.
 
         This method iterates through the list of observers, sorted by priority, and
@@ -1296,10 +1331,11 @@ class TrackBase:
             ExceptionGroup: Every exception raised, when more than one observer failed.
 
         """
-        if (
-            change_log_entry.tracked_item_uuid != self._tracking_uuid
-            and change_log_entry.tracked_item_uuid in self._tracking_child_tracked_items
-        ):
+        if change_log_entry.tracked_item_uuid != self._tracking_uuid:
+            if change_log_entry.tracked_item_uuid not in self._tracking_child_tracked_items:
+                # The source is no longer a child of this object, for example an observer
+                # unlinked it earlier in the same notification round: record nothing.
+                return
             child = self._tracking_child_tracked_items[change_log_entry.tracked_item_uuid]
             location = child["location"]
             new_change = change_log_entry.copy(change_log_entry.extra["type"], self._tracking_uuid)

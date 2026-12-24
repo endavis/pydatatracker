@@ -46,7 +46,14 @@ from typing import Any, ClassVar, Self
 
 # 3rd Party
 # Project
-from ._trackbase import TrackBase, _TrackingKind, check_lock, merges_trees, track_changes
+from ._trackbase import (
+    TrackBase,
+    _call_context,
+    _TrackingKind,
+    check_lock,
+    merges_trees,
+    track_changes,
+)
 
 # Sentinel distinguishing "no default given" from an explicit ``default=None``.
 _MISSING: Any = object()
@@ -179,6 +186,7 @@ class TrackedDict(TrackBase, dict):
             >>> del tracked['c']  # Raises KeyError
 
         """
+        ctx = _call_context(self)
         try:
             old_item = self[key]
         except KeyError:
@@ -187,10 +195,10 @@ class TrackedDict(TrackBase, dict):
         super().__delitem__(key)
 
         if old_item is not None:
-            self._tracking_context.setdefault("removed_items", []).append(old_item)
-        self._tracking_context["action"] = "update"
-        self._tracking_context["value"] = old_item
-        self._tracking_context["location"] = key
+            ctx.setdefault("removed_items", []).append(old_item)
+        ctx["action"] = "update"
+        ctx["value"] = old_item
+        ctx["location"] = key
 
     @merges_trees
     @check_lock
@@ -215,17 +223,18 @@ class TrackedDict(TrackBase, dict):
             >>> tracked['a'] = 2  # Update is tracked
 
         """
+        ctx = _call_context(self)
         action = "update" if key in self else "add"
         old_item: Any = dict.__getitem__(self, key) if action == "update" else None
 
         value = self._tracking_store_item(value, key)
         super().__setitem__(key, value)
         if old_item is not None and old_item is not value:
-            self._tracking_context.setdefault("removed_items", []).append(old_item)
+            ctx.setdefault("removed_items", []).append(old_item)
 
-        self._tracking_context["action"] = action
-        self._tracking_context["value"] = value
-        self._tracking_context["location"] = key
+        ctx["action"] = action
+        ctx["value"] = value
+        ctx["location"] = key
 
     @check_lock
     @track_changes
@@ -255,16 +264,17 @@ class TrackedDict(TrackBase, dict):
             >>> value = tracked.pop('c', 3)  # Returns the default 3
 
         """
+        ctx = _call_context(self)
         if not dict.__contains__(self, key):
             if default is _MISSING:
                 raise KeyError(key)
             return default  # no-op: leave "action" unset so nothing is recorded
         value = super().pop(key)
-        self._tracking_context.setdefault("removed_items", []).append(value)
-        self._tracking_context["value"] = value
+        ctx.setdefault("removed_items", []).append(value)
+        ctx["value"] = value
 
-        self._tracking_context["action"] = "update"
-        self._tracking_context["location"] = key
+        ctx["action"] = "update"
+        ctx["location"] = key
         return value
 
     @check_lock
@@ -288,12 +298,13 @@ class TrackedDict(TrackBase, dict):
             >>> key, value = tracked.popitem()  # Removes and returns another pair
 
         """
+        ctx = _call_context(self)
         key, value = super().popitem()
 
-        self._tracking_context["action"] = "remove"
-        self._tracking_context.setdefault("removed_items", []).append(value)
-        self._tracking_context["value"] = value
-        self._tracking_context["location"] = key
+        ctx["action"] = "remove"
+        ctx.setdefault("removed_items", []).append(value)
+        ctx["value"] = value
+        ctx["location"] = key
 
         return key, value
 
@@ -320,6 +331,7 @@ class TrackedDict(TrackBase, dict):
             >>> tracked.update(a=3)  # Updates existing key-value pair
 
         """
+        ctx = _call_context(self)
         removed_items: list[Hashable] = []
         transformed_data: dict[Hashable, Any] = {}
         incoming = dict(*args, **kwargs)
@@ -332,9 +344,9 @@ class TrackedDict(TrackBase, dict):
             transformed_data[key] = converted
         super().update(transformed_data)
 
-        self._tracking_context["action"] = "update"
-        self._tracking_context["removed_items"] = removed_items
-        self._tracking_context["value"] = transformed_data
+        ctx["action"] = "update"
+        ctx["removed_items"] = removed_items
+        ctx["value"] = transformed_data
 
     @merges_trees
     @check_lock
@@ -362,6 +374,7 @@ class TrackedDict(TrackBase, dict):
             >>> value = tracked.setdefault('a', 3)  # Returns existing value
 
         """
+        ctx = _call_context(self)
         original_default = default
 
         if key in self:
@@ -369,10 +382,10 @@ class TrackedDict(TrackBase, dict):
         default = self._tracking_store_item(default, key)
         default = super().setdefault(key, default)
 
-        self._tracking_context["action"] = "update"
-        self._tracking_context["location"] = key
-        self._tracking_context["default"] = original_default
-        self._tracking_context["return_value"] = default
+        ctx["action"] = "update"
+        ctx["location"] = key
+        ctx["default"] = original_default
+        ctx["return_value"] = default
         return default
 
     @check_lock
@@ -392,14 +405,15 @@ class TrackedDict(TrackBase, dict):
             >>> tracked.clear()  # Clears all items and tracks the operation
 
         """
+        ctx = _call_context(self)
         if not dict.__len__(self):
             return  # no-op: records nothing
         for item in self:
-            self._tracking_context.setdefault("removed_items", []).append(self[item])
+            ctx.setdefault("removed_items", []).append(self[item])
 
         super().clear()
 
-        self._tracking_context["action"] = "remove"
+        ctx["action"] = "remove"
 
     def copy(self, untracked: bool = True) -> dict:
         """Return a copy of the dictionary; this is a read.
