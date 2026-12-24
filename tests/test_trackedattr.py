@@ -846,6 +846,34 @@ def test_attr_reassignment_after_delete_records_update_and_keeps_original() -> N
     assert obj.tracking_get_original_value("a") == 1
 
 
+class MonitoredLate(TrackedAttr):
+    """TrackedAttr whose ``hp`` is monitored via tracking_add_attribute_to_monitor."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.hp = 10
+        self.tracking_add_attribute_to_monitor("hp")
+
+
+@pytest.mark.parametrize("kind", ["declared", "added"])
+def test_attr_reassignment_after_delete_records_update_for_every_monitored_kind(
+    kind: str,
+) -> None:
+    obj: Any = DeclaredAttr() if kind == "declared" else MonitoredLate()
+    name = "a" if kind == "declared" else "hp"
+    original = obj.tracking_get_original_value(name)
+    before = len(obj.tracking_changes())
+
+    delattr(obj, name)
+    setattr(obj, name, 7)
+
+    changes = obj.tracking_changes()[before:]
+    assert [c.extra["action"] for c in changes] == ["remove", "update"]
+    assert changes[1].extra["data_pre_change"] == "None"
+    assert getattr(obj, name) == 7
+    assert obj.tracking_get_original_value(name) == original
+
+
 @pytest.mark.parametrize("result", [[], [False], 0, 1, None, AmbiguousTruth()])
 def test_attr_records_assignment_when_equality_is_not_boolean(result: object) -> None:
     old = EqualityValue(result)
@@ -994,14 +1022,14 @@ def test_first_assignment_of_declared_field_while_locked_message_is_exact() -> N
         obj.e = 1
 
 
-def test_attr_pending_name_set_deleted_and_set_again_records_one_start_and_one_remove() -> None:
+def test_attr_pending_name_set_deleted_and_set_again_records_start_remove_and_update() -> None:
     obj: Any = TrackedAttr()
     obj.tracking_add_attribute_to_monitor("a")
     obj.a = 1
     del obj.a
     obj.a = 2
 
-    assert _actions(obj) == ["init", "start monitoring", "remove"]
+    assert _actions(obj) == ["init", "start monitoring", "remove", "update"]
 
 
 def test_attr_self_assignment_keeps_stored_child_location() -> None:

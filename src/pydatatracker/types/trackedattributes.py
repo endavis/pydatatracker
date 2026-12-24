@@ -152,6 +152,7 @@ class TrackedAttr(TrackBase):
         self._tracking_locked_attributes: set[str] = set()
         self._tracking_original_values: dict[str, Any] = {}
         self._tracking_pending_monitor: set[str] = set()
+        self._tracking_deleted_attributes: set[str] = set()
         for name in self._tracking_declared_fields:
             if name in self.__dict__ or hasattr(type(self), name):
                 self._tracking_start_declared_field(name, getattr(self, name))
@@ -325,9 +326,10 @@ class TrackedAttr(TrackBase):
 
         """
         if original_value is _NOT_SET:
-            if attribute_name not in self._tracking_original_values:
-                self._tracking_original_values[attribute_name] = new_value
+            if attribute_name not in self._tracking_deleted_attributes:
+                self._tracking_original_values.setdefault(attribute_name, new_value)
                 return
+            self._tracking_deleted_attributes.discard(attribute_name)
             # Assigned again after a delete: the first original value survives and
             # the assignment is always an ordinary update (nothing was held, so
             # ``data_pre_change`` is None and no equality shortcut applies).
@@ -619,6 +621,7 @@ class TrackedAttr(TrackBase):
                 )
             old_value = self.__dict__.get(attribute_name)
             object.__delattr__(self, attribute_name)
+            self._tracking_deleted_attributes.add(attribute_name)
             self._tracking_create_change_locked(
                 action="remove",
                 method="__delattr__",
