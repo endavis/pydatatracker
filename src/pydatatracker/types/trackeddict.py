@@ -51,6 +51,7 @@ from ._trackbase import (
     _call_context,
     _TrackingKind,
     check_lock,
+    materialises_iterables,
     merges_trees,
     track_changes,
 )
@@ -308,7 +309,8 @@ class TrackedDict(TrackBase, dict):
 
         return key, value
 
-    @merges_trees
+    @materialises_iterables(lambda *args: range(len(args)), mapping=True)
+    @merges_trees(pairs=True)
     @check_lock
     @track_changes
     def update(self, *args: Any, **kwargs: Any) -> None:

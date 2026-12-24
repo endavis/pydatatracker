@@ -39,9 +39,14 @@ Concurrent mutation of one tree of tracked containers is safe. The choice is rec
 ## Unsupported
 
 - Re-parenting a container while another thread uses it.
-- Linking two trees from two threads at once through a path the call cannot see in advance (a
-  generator argument, or a value built by `_tracking_convert_item`) can deadlock, as can an
-  observer that does the reverse of another thread (below).
+- Linking two trees from two threads at once through a value that a `_tracking_convert_item` hook
+  makes can deadlock, as can an observer that does the reverse of another thread (below). Every
+  other value a call links is seen before the call takes its first tree lock: the arguments of
+  `update` and `|=` (a mapping, an object with `keys()`, a list or tuple of pairs, a generator,
+  keyword data), of `extend`, `+=` and slice assignment (a list, tuple, `deque`, set, dict view or
+  generator), and of `insert`, `append`, `setdefault` and item assignment. A generator, set,
+  `deque`, view or mapping-like argument is read once, up front, into a list or dict. A locked
+  container raises `RuntimeError` without reading it.
 
 ## Observers
 

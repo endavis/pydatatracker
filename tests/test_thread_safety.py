@@ -4,8 +4,8 @@ import copy
 import pickle
 import sys
 import threading
-from collections import Counter
-from collections.abc import Callable, Iterator
+from collections import Counter, deque
+from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
 import pytest
@@ -620,26 +620,285 @@ def test_shared_child_stress_is_exact_and_always_under_its_lock() -> None:
         assert len(entries) == 2 * per_node
 
 
-def test_cross_link_race_does_not_deadlock_and_merges_all() -> None:
-    pairs = 200
-    left = [TrackedDict({"m": {}}, tracking_auto_convert=True) for _ in range(pairs)]
-    right = [TrackedDict({"n": {}}, tracking_auto_convert=True) for _ in range(pairs)]
-    barrier = threading.Barrier(2, timeout=20)
+class _Keyed:
+    """A mapping-like object: ``keys()`` and ``__getitem__`` only."""
 
-    def one() -> None:
-        for i in range(pairs):
+    def __init__(self, data: dict[str, Any]) -> None:
+        self._data = data
+
+    def keys(self) -> Iterable[str]:
+        return self._data.keys()
+
+    def __getitem__(self, key: str) -> object:
+        return self._data[key]
+
+
+def _gen_pairs(tracked: TrackBase) -> Iterator[tuple[str, TrackBase]]:
+    yield ("x", tracked)
+
+
+def _gen_items(tracked: TrackBase) -> Iterator[TrackBase]:
+    yield tracked
+
+
+# Each shape: the owner it mutates and how it passes ``tracked`` in. The tracked value is
+# hashable (a TrackedAttr), so sets and dict views can hold it.
+_DICT_SHAPES: dict[str, Callable[[TrackedDict, TrackBase], object]] = {
+    "setitem": lambda o, t: o.__setitem__("x", t),
+    "setdefault": lambda o, t: o.setdefault("x", t),
+    "update_mapping": lambda o, t: o.update({"x": t}),
+    "update_keys_object": lambda o, t: o.update(_Keyed({"x": t})),
+    "update_pair_list": lambda o, t: o.update([("x", t)]),
+    "update_pair_tuple": lambda o, t: o.update((("x", t),)),
+    "update_generator": lambda o, t: o.update(_gen_pairs(t)),
+    "update_items_view": lambda o, t: o.update({"x": t}.items()),
+    "update_kwargs": lambda o, t: o.update(x=t),
+    "ior_mapping": lambda o, t: o.__ior__({"x": t}),
+    "ior_pair_list": lambda o, t: o.__ior__([("x", t)]),
+    "ior_generator": lambda o, t: o.__ior__(_gen_pairs(t)),
+}
+_LIST_SHAPES: dict[str, Callable[[TrackedList, TrackBase], object]] = {
+    "append": lambda o, t: o.append(t),
+    "insert": lambda o, t: o.insert(0, t),
+    "setitem": lambda o, t: o.__setitem__(0, t),
+    "extend_list": lambda o, t: o.extend([t]),
+    "extend_tuple": lambda o, t: o.extend((t,)),
+    "extend_deque": lambda o, t: o.extend(deque([t])),
+    "extend_set": lambda o, t: o.extend({t}),
+    "extend_dict_values": lambda o, t: o.extend({"x": t}.values()),
+    "extend_generator": lambda o, t: o.extend(_gen_items(t)),
+    "iadd_list": lambda o, t: o.__iadd__([t]),
+    "iadd_deque": lambda o, t: o.__iadd__(deque([t])),
+    "iadd_set": lambda o, t: o.__iadd__({t}),
+    "iadd_generator": lambda o, t: o.__iadd__(_gen_items(t)),
+    "slice_list": lambda o, t: o.__setitem__(slice(0, 0), [t]),
+    "slice_tuple": lambda o, t: o.__setitem__(slice(0, 0), (t,)),
+    "slice_deque": lambda o, t: o.__setitem__(slice(0, 0), deque([t])),
+    "slice_set": lambda o, t: o.__setitem__(slice(0, 0), {t}),
+    "slice_dict_values": lambda o, t: o.__setitem__(slice(0, 0), {"x": t}.values()),
+    "slice_generator": lambda o, t: o.__setitem__(slice(0, 0), _gen_items(t)),
+}
+_SHAPES: list[tuple[str, str]] = [("dict", n) for n in _DICT_SHAPES] + [
+    ("list", n) for n in _LIST_SHAPES
+]
+
+
+def _owner_with_child(kind: str, child: TrackBase) -> TrackedDict | TrackedList:
+    if kind == "dict":
+        owned_dict = TrackedDict()
+        owned_dict["c"] = child
+        return owned_dict
+    owned_list = TrackedList()
+    owned_list.append(child)
+    return owned_list
+
+
+def _apply(kind: str, name: str, owner: TrackedDict | TrackedList, tracked: TrackBase) -> None:
+    if isinstance(owner, TrackedDict):
+        _DICT_SHAPES[name](owner, tracked)
+    else:
+        _LIST_SHAPES[name](owner, tracked)
+
+
+@pytest.mark.parametrize(("kind", "name"), _SHAPES, ids=[f"{k}-{n}" for k, n in _SHAPES])
+def test_cross_link_race_does_not_deadlock_and_merges_all(kind: str, name: str) -> None:
+    attempts = 40
+    for _ in range(attempts):
+        ca, cb = TrackedAttr(), TrackedAttr()
+        left = _owner_with_child(kind, ca)
+        right = _owner_with_child(kind, cb)
+        barrier = threading.Barrier(2, timeout=20)
+
+        def one(
+            left: TrackedDict | TrackedList = left,
+            cb: TrackedAttr = cb,
+            barrier: threading.Barrier = barrier,
+        ) -> None:
             barrier.wait()
-            left[i]["x"] = right[i]["n"]
+            _apply(kind, name, left, cb)
 
-    def two() -> None:
-        for i in range(pairs):
+        def two(
+            right: TrackedDict | TrackedList = right,
+            ca: TrackedAttr = ca,
+            barrier: threading.Barrier = barrier,
+        ) -> None:
             barrier.wait()
-            right[i]["y"] = left[i]["m"]
+            _apply(kind, name, right, ca)
 
-    assert _run_daemon_threads([one, two], timeout=60) == []
-    for a_i, b_i in zip(left, right, strict=True):
-        locks = {id(node._tracking_tree_lock) for node in (a_i, b_i, a_i["m"], b_i["n"])}
+        assert _run_daemon_threads([one, two], timeout=20) == []
+        locks = {id(node._tracking_tree_lock) for node in (left, right, ca, cb)}
         assert len(locks) == 1
+
+
+def test_cross_link_race_with_auto_converted_nested_values() -> None:
+    for _ in range(40):
+        left = TrackedDict({"a": {}}, tracking_auto_convert=True)
+        right = TrackedDict({"b": {}}, tracking_auto_convert=True)
+        barrier = threading.Barrier(2, timeout=20)
+
+        def one(
+            left: TrackedDict = left,
+            right: TrackedDict = right,
+            barrier: threading.Barrier = barrier,
+        ) -> None:
+            barrier.wait()
+            left.update([("x", [right["b"]])])
+
+        def two(
+            left: TrackedDict = left,
+            right: TrackedDict = right,
+            barrier: threading.Barrier = barrier,
+        ) -> None:
+            barrier.wait()
+            right.update({"y": {"z": left["a"]}})
+
+        assert _run_daemon_threads([one, two], timeout=20) == []
+        assert left._tracking_tree_lock is right._tracking_tree_lock
+
+
+def _record_link_merges(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Record every link that must merge two tree locks while the caller holds one."""
+    violations: list[str] = []
+    original = TrackBase._tracking_acquire_for_link
+
+    def _spy(self: TrackBase, child: TrackBase) -> list[Any]:
+        parent_lock, child_lock = self._tracking_tree_lock, child._tracking_tree_lock
+        if parent_lock is not child_lock and (_lock_owned(parent_lock) or _lock_owned(child_lock)):
+            violations.append(f"{type(self).__name__} waits for a second tree lock")
+        return original(self, child)
+
+    monkeypatch.setattr(TrackBase, "_tracking_acquire_for_link", _spy)
+    return violations
+
+
+@pytest.mark.parametrize(("kind", "name"), _SHAPES, ids=[f"{k}-{n}" for k, n in _SHAPES])
+def test_no_second_tree_lock_is_waited_for_while_one_is_held(
+    kind: str, name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    child = TrackedAttr()
+    foreign = _owner_with_child(kind, child)
+    owner = _owner_with_child(kind, TrackedAttr())
+    violations = _record_link_merges(monkeypatch)
+    _apply(kind, name, owner, child)
+    assert violations == []
+    assert owner._tracking_tree_lock is foreign._tracking_tree_lock
+
+
+def test_a_value_made_by_a_conversion_hook_still_merges_inside_the_mutation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    other = TrackedDict()
+
+    class Hooked(TrackedDict):
+        def _tracking_convert_item(self, value: object, location: object = "") -> TrackedDict:
+            return other
+
+    owner = Hooked()
+    violations = _record_link_merges(monkeypatch)
+    owner["x"] = 1
+    assert len(violations) == 1
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda d, g: d.update(g),
+        lambda d, g: d.__ior__(g),
+    ],
+    ids=["update", "ior"],
+)
+def test_locked_dict_does_not_consume_the_iterable(call: Callable[[Any, Any], None]) -> None:
+    d = TrackedDict()
+    d.lock()
+    consumed: list[int] = []
+
+    def gen() -> Iterator[tuple[str, int]]:
+        consumed.append(1)
+        yield ("a", 1)
+
+    with pytest.raises(RuntimeError, match="locked"):
+        call(d, gen())
+    assert consumed == []
+    assert dict(d) == {}
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda li, g: li.extend(g),
+        lambda li, g: li.__iadd__(g),
+        lambda li, g: li.__setitem__(slice(0, 0), g),
+    ],
+    ids=["extend", "iadd", "slice"],
+)
+def test_locked_list_does_not_consume_the_iterable(call: Callable[[Any, Any], None]) -> None:
+    li = TrackedList()
+    li.lock()
+    consumed: list[int] = []
+
+    def gen() -> Iterator[int]:
+        consumed.append(1)
+        yield 1
+
+    with pytest.raises(RuntimeError, match="locked"):
+        call(li, gen())
+    assert consumed == []
+    assert list(li) == []
+
+
+def test_an_iterable_is_read_exactly_once() -> None:
+    reads: list[int] = []
+
+    class Counted:
+        def __iter__(self) -> Iterator[int]:
+            reads.append(1)
+            return iter([1, 2])
+
+    li = TrackedList()
+    li.extend(Counted())
+    assert list(li) == [1, 2]
+    assert len(reads) == 1
+
+
+def test_builtin_errors_are_kept_for_malformed_arguments() -> None:
+    d = TrackedDict()
+    with pytest.raises(TypeError, match="not iterable"):
+        d.update(5)
+    with pytest.raises(ValueError, match="sequence element #0"):
+        d.update(iter(["abc"]))
+    with pytest.raises(TypeError, match="not iterable"):
+        TrackedList().extend(5)
+    with pytest.raises(TypeError, match="not iterable"):
+        li = TrackedList()
+        li += 5  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        TrackedList().__setitem__(slice(0, 0), 5)
+
+
+def test_self_referential_arguments_still_work() -> None:
+    li = TrackedList([1, 2])
+    li.extend(li)
+    assert list(li) == [1, 2, 1, 2]
+    li[slice(0, 1)] = li
+    assert list(li) == [1, 2, 1, 2, 2, 1, 2]
+    d = TrackedDict({"a": 1})
+    d.update(d)
+    assert dict(d) == {"a": 1}
+    li += li
+    assert len(li) == 14
+
+
+def test_materialised_shapes_store_the_same_data() -> None:
+    d = TrackedDict()
+    d.update(_Keyed({"a": 1}))
+    d.update({"b": 2}.items())
+    d.update(iter([("x", 3)]))
+    assert dict(d) == {"a": 1, "b": 2, "x": 3}
+    li = TrackedList()
+    li.extend(deque([1, 2]))
+    li.extend({"k": 3}.keys())
+    li += {4}
+    assert list(li) == [1, 2, "k", 4]
 
 
 def test_waiters_recheck_their_lock_after_a_merge() -> None:

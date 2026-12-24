@@ -50,6 +50,7 @@ from ._trackbase import (
     _call_context,
     _TrackingKind,
     check_lock,
+    materialises_iterables,
     merges_trees,
     track_changes,
 )
@@ -176,6 +177,7 @@ class TrackedList(TrackBase, list):
             if uuid in children:
                 children[uuid]["location"] = position
 
+    @materialises_iterables(lambda index, *_: [1] if isinstance(index, slice) else [])
     @merges_trees
     @check_lock
     @track_changes
@@ -337,6 +339,7 @@ class TrackedList(TrackBase, list):
         ctx["value"] = item
         ctx["location"] = index
 
+    @materialises_iterables(lambda *args: range(len(args)))
     @merges_trees
     @check_lock
     @track_changes
@@ -388,7 +391,7 @@ class TrackedList(TrackBase, list):
             This list.
 
         """
-        self.extend(list(other))
+        self.extend(other)
         return self
 
     @check_lock

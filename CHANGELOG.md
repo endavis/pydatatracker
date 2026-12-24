@@ -59,6 +59,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A long-lived child stored into many short-lived parents no longer collects one dead observer
   entry per parent, so a store stays constant-cost; a collected parent leaves nothing on its
   children (#216).
+- Two threads that link each other's trees no longer deadlock when the tracked value comes in
+  a list or tuple of pairs, a generator, a `deque`, a set, a dict view or an object with
+  `keys()`, through `update`, `|=`, `extend`, `+=` or slice assignment (#214). Those arguments
+  are read once, before the first tree lock is taken. Only a value made by a
+  `_tracking_convert_item` hook can still deadlock. `extend`, `+=`, `update`, `|=` and slice
+  assignment on a locked container now raise `RuntimeError` without consuming a generator
+  argument (`+=` used to read it first).
 - A former parent no longer records an entry for a container it has stopped holding, for example
   when an observer unlinks the child during the notification round (#212). Each tracked call also
   keeps its own change context, so a nested call, or a call from another thread that enters after
