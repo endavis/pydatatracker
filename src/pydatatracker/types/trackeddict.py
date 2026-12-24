@@ -292,10 +292,10 @@ class TrackedDict[K, V](TrackBase, dict[K, V]):
     def _tracking_link_stored_value(self, value: Any, location: Any) -> None:
         """Count one stored occurrence, flagging a child whose first key may have moved.
 
-        A child already linked that is stored under a key already in the dict, or while
-        it had no occurrence left, may now be first at a different key than its
-        recorded location. It is flagged for a rescan the next time its location is
-        fixed. A new key goes last, so it cannot become the first occurrence.
+        A child already linked that is stored under a key already in the dict may now be
+        first at a different key than its recorded location. It is flagged for a rescan
+        the next time its location is fixed. A new key goes last, so it cannot become the
+        first of several occurrences.
 
         Args:
             value: The stored value.
@@ -304,7 +304,7 @@ class TrackedDict[K, V](TrackBase, dict[K, V]):
         """
         if value.__class__ not in _SCALAR_TYPES and self._tracking_is_trackable(value):
             entry = self._tracking_child_tracked_items.get(value._tracking_uuid)
-            if entry is not None and (entry["count"] <= 0 or dict.__contains__(self, location)):
+            if entry is not None and dict.__contains__(self, location):
                 entry["rescan"] = True
         super()._tracking_link_stored_value(value, location)
 
