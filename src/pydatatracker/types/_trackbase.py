@@ -196,6 +196,16 @@ def _lock_owned(group: Any) -> bool:
     return bool(group.owner == _get_ident())
 
 
+def _acquire_in_order(order: "list[_LockGroup]") -> None:
+    """Take every group in ``order`` (sorted by lock ``id``), waiting for each in turn.
+
+    Only a thread that holds no tree lock calls this, so every waiter holds only locks
+    lower in the order than the one it waits for, and no cycle can form.
+    """
+    for group in order:
+        group.acquire()
+
+
 def _acquire_node_lock(node: Any) -> Any:
     """Acquire ``node``'s tree lock group and return it.
 
@@ -255,6 +265,8 @@ class _TreeLockHold:
 
     def __exit__(self, *exc: object) -> None:
         self._lock.release()
+        if _deferred_total:
+            _settle_links()
 
 
 # Maps a ``track_changes`` wrapper to its lock-free body, so ``check_lock`` can
@@ -271,8 +283,9 @@ def merges_trees(
     Place this outermost (or just below ``materialises_iterables``), above
     ``check_lock``. Merging before the instance's lock is taken means no thread ever
     has to take two tree locks while holding one. The one case left is a value made
-    by a ``_tracking_convert_item`` hook: it is merged inside the mutation, as
-    ``_tracking_acquire_for_link`` does.
+    by a ``_tracking_convert_item`` hook. It is merged inside the mutation only while
+    that costs no wait: when the other tree's lock is busy, the link is deferred
+    (``_defer_link``) until this thread holds no tree lock.
 
     Args:
         method: The storing mutator to decorate.
@@ -418,6 +431,8 @@ def check_lock(method: Callable[..., Any]) -> Callable[..., Any]:
             return body(self, *args, **kwargs)
         finally:
             held.release()
+            if _deferred_total:
+                _settle_links()
 
     return wrapper
 
@@ -432,6 +447,7 @@ class _CallState(threading.local):
     def __init__(self) -> None:
         self.stack: list[tuple[Any, Any, Any]] = []
         self.scopes: list[_ChangeScope] = []
+        self.deferred: list[_DeferredLink] = []
 
 
 _calls = _CallState()
@@ -442,6 +458,70 @@ links and occurrence counts the call made, so a call that raises can put them ba
 ``TrackBase._tracking_undo_journal``). ``scopes`` holds the open ``_ChangeScope`` objects,
 which deliver the calls' entries once the outermost call's state is final.
 """
+
+_MUST_WAIT: list[Any] = []
+"""Returned by ``_tracking_acquire_for_link`` when the link must wait; compared by identity."""
+
+_deferred_total = 0
+"""Links deferred by all threads and not yet settled; the normal path reads only this."""
+
+_deferred_lock = threading.Lock()
+
+
+class _DeferredLink:
+    """A link postponed because the other tree's lock was busy, made once this thread is free.
+
+    Attributes:
+        parent: The container that stores the child.
+        child: The tracked container to link.
+        location: The index, key or name it was stored at.
+        sync_lock: Apply the any-parent lock rule when linking.
+        counted: The store is tallied in ``parent._tracking_unlinked_counts``; the link is
+            made only while the tally is still there.
+    """
+
+    __slots__ = ("child", "counted", "location", "parent", "sync_lock")
+
+    def __init__(self, parent: Any, child: Any, location: Any, sync_lock: bool) -> None:
+        self.parent = parent
+        self.child = child
+        self.location = location
+        self.sync_lock = sync_lock
+        self.counted = False
+
+
+def _count_deferred(change: int) -> None:
+    """Add ``change`` to the number of links waiting to be settled."""
+    global _deferred_total
+    with _deferred_lock:
+        _deferred_total += change
+
+
+def _defer_link(parent: Any, child: Any, location: Any, sync_lock: bool) -> _DeferredLink:
+    """Postpone linking ``child`` under ``parent``; ``_settle_links`` makes the link."""
+    record = _DeferredLink(parent, child, location, sync_lock)
+    _calls.deferred.append(record)
+    _count_deferred(1)
+    return record
+
+
+def _settle_links() -> None:
+    """Make this thread's deferred links once it is out of every tracked call.
+
+    Called after a tree lock is released. It does nothing while a tracked call is still
+    running on this thread: the outermost call settles. The thread holds no tree lock of
+    its own then, so waiting for the two locks of one link, in ``id`` order, cannot
+    deadlock with another thread doing the same.
+    """
+    state = _calls
+    if state.stack or state.scopes:
+        return
+    pending = state.deferred
+    while pending:
+        record = pending.pop(0)
+        _count_deferred(-1)
+        record.parent._tracking_settle_link(record)
+
 
 # Second element of a journal record for a tally increment (a refused, unlinked store).
 _TALLY: Any = object()
@@ -1253,7 +1333,16 @@ class TrackBase:
                     journal.append((value, _TALLY, None))
                 return
             self._tracking_add_child_tracked_item(location, value)
-            entry = self._tracking_child_tracked_items[value._tracking_uuid]
+            entry = self._tracking_child_tracked_items.get(value._tracking_uuid)
+            if entry is None:
+                # The link was deferred (the other tree's lock is busy): hold the value
+                # as an unlinked occurrence until ``_settle_links`` links it.
+                tally = self._tracking_unlinked_counts
+                tally[id(value)] = tally.get(id(value), 0) + 1
+                _calls.deferred[-1].counted = True
+                if journal is not None:
+                    journal.append((value, _TALLY, None))
+                return
         if journal is not None:
             journal.append((value, entry["count"], None))
         entry["count"] += 1
@@ -1440,9 +1529,17 @@ class TrackBase:
         self._tracking_link_child(location, trackable_item, sync_lock=True)
 
     def _tracking_link_child(
-        self, location: str | None, trackable_item: "TrackBase", sync_lock: bool = False
+        self,
+        location: str | None,
+        trackable_item: "TrackBase",
+        sync_lock: bool = False,
+        final: bool = False,
     ) -> None:
         """Register a child, merge its tree lock with this one and forward from it.
+
+        When the child's tree lock is busy and waiting for it would mean holding another
+        tree lock, nothing is linked: the link is deferred and made by ``_settle_links``
+        once this thread holds no tree lock.
 
         Args:
             location: The location of the child item within the tracking structure.
@@ -1451,46 +1548,117 @@ class TrackBase:
                 state should differ (before the child is observed, so the entry is
                 not forwarded). Copy restoration leaves it False so lock state is
                 restored as data.
+            final: Wait for the locks even while holding another (settling a deferred
+                link).
 
         """
-        held = self._tracking_acquire_for_link(trackable_item)
+        held = (
+            self._tracking_acquire_for_link(trackable_item, True)
+            if final
+            else self._tracking_acquire_for_link(trackable_item)
+        )
+        if held is _MUST_WAIT:
+            _defer_link(self, trackable_item, location, sync_lock)
+            return
         try:
-            entry = self._tracking_child_tracked_items.get(trackable_item._tracking_uuid)
-            if entry is not None:
-                entry["location"] = location
-            else:
-                journal = _call_journal(self)
-                if journal is not None:
-                    journal.append((trackable_item, None, trackable_item._tracking_locked))
-                tally = self._tracking_unlinked_counts.pop(id(trackable_item), 0)
-                self._tracking_child_tracked_items[trackable_item._tracking_uuid] = {
-                    "location": location,
-                    "item": trackable_item,
-                    "count": tally,
-                    "rescan": tally > 0,
-                }
-            trackable_item._tracking_parents[self._tracking_uuid] = (
-                trackable_item._tracking_parent_ref(self)
-            )
-            if sync_lock:
-                desired = trackable_item._tracking_any_parent_locks()
-                if desired != trackable_item._tracking_locked:
-                    if desired:
-                        trackable_item.lock()
-                    else:
-                        trackable_item.unlock()
+            self._tracking_link_held(location, trackable_item, sync_lock)
         finally:
             for lock in reversed(held):
                 lock.release()
 
-    def _tracking_acquire_for_link(self, child: "TrackBase") -> list[Any]:
+    def _tracking_link_held(
+        self, location: str | None, trackable_item: "TrackBase", sync_lock: bool
+    ) -> None:
+        """Link a child whose tree lock is already merged with this one's; both are held.
+
+        Args:
+            location: The location of the child item within the tracking structure.
+            trackable_item: The child item to link.
+            sync_lock: Apply the any-parent lock rule to the child.
+
+        """
+        entry = self._tracking_child_tracked_items.get(trackable_item._tracking_uuid)
+        if entry is not None:
+            entry["location"] = location
+        else:
+            journal = _call_journal(self)
+            if journal is not None:
+                journal.append((trackable_item, None, trackable_item._tracking_locked))
+            tally = self._tracking_unlinked_counts.pop(id(trackable_item), 0)
+            self._tracking_child_tracked_items[trackable_item._tracking_uuid] = {
+                "location": location,
+                "item": trackable_item,
+                "count": tally,
+                "rescan": tally > 0,
+            }
+        trackable_item._tracking_parents[self._tracking_uuid] = trackable_item._tracking_parent_ref(
+            self
+        )
+        if sync_lock:
+            desired = trackable_item._tracking_any_parent_locks()
+            if desired != trackable_item._tracking_locked:
+                if desired:
+                    trackable_item.lock()
+                else:
+                    trackable_item.unlock()
+
+    def _tracking_settle_link(self, record: "_DeferredLink") -> None:
+        """Make a deferred link now; the thread holds no tree lock.
+
+        A counted store is linked only if this container still holds the value
+        unlinked: a call that failed, or a removal since, took the tally away. A value
+        that now closes a cycle stays tallied. A child some other store linked meanwhile
+        takes the tally into its count.
+
+        Args:
+            record: The link ``_defer_link`` recorded.
+
+        """
+        child = record.child
+        tally = self._tracking_unlinked_counts
+        if record.counted and tally.get(id(child), 0) <= 0:
+            return
+        held = self._tracking_acquire_for_link(child, final=True)
+        if held is _MUST_WAIT:  # pragma: no cover  # ``final`` never defers
+            raise RuntimeError("a final link was deferred")
+        try:
+            if record.counted:
+                waiting = tally.get(id(child), 0)
+                if waiting <= 0:
+                    return
+                entry = self._tracking_child_tracked_items.get(child._tracking_uuid)
+                if entry is not None:
+                    tally.pop(id(child), None)
+                    entry["count"] += waiting
+                    entry["rescan"] = True
+                    return
+                if child is self or child._tracking_reaches(self):
+                    return
+            self._tracking_link_held(record.location, child, record.sync_lock)
+        finally:
+            for lock in reversed(held):
+                lock.release()
+
+    def _tracking_acquire_for_link(self, child: "TrackBase", final: bool = False) -> list[Any]:
         """Hold the locks needed to link ``child`` here and merge their trees into one.
 
         A group this thread already holds is taken first, so the lock the caller is
-        inside of stays valid; otherwise the two are taken in ``id`` order of their
-        locks. A thread that holds both merges them without taking either again, so
-        an observer of one tree can store one of its nodes into another. Returns the
-        groups to release, in acquire order.
+        inside of stays valid. A thread that holds both merges them without taking
+        either again, so an observer of one tree can store one of its nodes into another.
+
+        This thread never waits for a second tree lock while it holds one. With a lock
+        held, or inside a tracked call, the other group is only tried: when it is busy
+        nothing is taken and ``_MUST_WAIT`` is returned, and the caller defers the link. A
+        thread that holds nothing, or ``final``, waits for the two groups in ``id`` order
+        of their locks.
+
+        Args:
+            child: The container to link.
+            final: Wait even while holding a lock (settling a deferred link).
+
+        Returns:
+            The groups to release, in acquire order, or ``_MUST_WAIT`` (an empty list that
+            is never changed) when the link must wait.
 
         """
         while True:
@@ -1509,8 +1677,18 @@ class TrackBase:
                 order = [child_group, parent_group]
             else:
                 order = sorted((parent_group, child_group), key=lambda group: id(group.lock))
-            for group in order:
-                group.acquire()
+            if final or not (parent_owned or child_owned or _calls.stack or _calls.scopes):
+                _acquire_in_order(order)
+            else:
+                taken: list[_LockGroup] = []
+                for group in order:
+                    if _lock_owned(group):
+                        group.acquire()
+                    elif not group.acquire(False):
+                        for done in reversed(taken):
+                            done.release()
+                        return _MUST_WAIT
+                    taken.append(group)
             if parent_group.parent is None and child_group.parent is None:
                 parent_group.merge(child_group)
                 return order
@@ -1587,8 +1765,8 @@ class TrackBase:
         anything else: ``materialises_iterables`` has already turned iterators, sets,
         deques, views and mapping-like objects into lists and dicts. What is left to
         ``_tracking_acquire_for_link`` is a value made by a ``_tracking_convert_item``
-        hook. A merge for a value the hook later rejects is kept, which only costs
-        parallelism.
+        hook, which it merges only if no wait is needed and otherwise defers. A merge
+        for a value the hook later rejects is kept, which only costs parallelism.
 
         Args:
             args: The positional arguments of the mutator.
@@ -1622,8 +1800,7 @@ class TrackBase:
             if len(groups) == 1 or any(_lock_owned(group) for group in groups.values()):
                 return
             order = sorted(groups.values(), key=lambda group: id(group.lock))
-            for group in order:
-                group.acquire()
+            _acquire_in_order(order)
             try:
                 if all(group.parent is None for group in order):
                     survivor = order[0]

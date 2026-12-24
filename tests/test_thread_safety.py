@@ -790,21 +790,6 @@ def test_no_second_tree_lock_is_waited_for_while_one_is_held(
     assert owner._tracking_tree_lock is foreign._tracking_tree_lock
 
 
-def test_a_value_made_by_a_conversion_hook_still_merges_inside_the_mutation(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    other = TrackedDict()
-
-    class Hooked(TrackedDict):
-        def _tracking_convert_item(self, value: object, location: object = "") -> TrackedDict:
-            return other
-
-    owner = Hooked()
-    violations = _record_link_merges(monkeypatch)
-    owner["x"] = 1
-    assert len(violations) == 1
-
-
 @pytest.mark.parametrize(
     "call",
     [
