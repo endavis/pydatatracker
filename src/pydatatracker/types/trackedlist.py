@@ -40,7 +40,7 @@ Classes:
 # Standard Library
 import operator
 from collections.abc import Callable, Iterable, Iterator
-from typing import Any, ClassVar, Self, SupportsIndex
+from typing import TYPE_CHECKING, Any, ClassVar, Self, SupportsIndex, cast, overload
 
 # 3rd Party
 # Project
@@ -57,6 +57,9 @@ from ._trackbase import (
     track_changes,
 )
 
+if TYPE_CHECKING:
+    from _typeshed import SupportsRichComparison, SupportsRichComparisonT
+
 
 def _normalize_index(index: object) -> int:
     """Return ``index`` as a plain ``int``, raising the ``TypeError`` ``list`` raises."""
@@ -65,7 +68,7 @@ def _normalize_index(index: object) -> int:
     return int(operator.index(index))  # type: ignore[arg-type]
 
 
-class TrackedList(TrackBase, list):
+class TrackedList[T](TrackBase, list[T]):
     """A list class that tracks changes to its items.
 
     This class extends both TrackBase and Python's built-in list to provide
@@ -73,6 +76,11 @@ class TrackedList(TrackBase, list):
     that require monitoring and logging modifications to dictionary data structures.
     The class includes methods for locking and unlocking the list, notifying
     observers of changes, and maintaining a history of original values.
+
+    ``TrackedList[int]`` is a list of ``int`` to a type checker, and reads return ``int``.
+    With ``tracking_auto_convert=True`` a stored ``dict`` or ``list`` becomes a
+    ``TrackedDict`` or ``TrackedList``, which is a ``dict`` or ``list``, so the declared
+    type stays true; the checker just does not know the stored value is tracked.
 
     """
 
@@ -91,7 +99,7 @@ class TrackedList(TrackBase, list):
 
     def __init__(
         self,
-        data: list | None = None,
+        data: Iterable[T] | None = None,
         *,
         tracking_name: str | None = None,
         tracking_auto_convert: bool = False,
@@ -197,11 +205,17 @@ class TrackedList(TrackBase, list):
         entry["location"] = index
         return index
 
+    @overload
+    def __setitem__(self, index: SupportsIndex, item: T) -> None: ...
+
+    @overload
+    def __setitem__(self, index: slice, item: Iterable[T]) -> None: ...
+
     @materialises_iterables(lambda index, *_: [1] if isinstance(index, slice) else [])
     @merges_trees
     @check_lock
     @track_changes
-    def __setitem__(self, index: int | slice, item: Any) -> None:
+    def __setitem__(self, index: SupportsIndex | slice, item: Any) -> None:
         """Set an item or a slice in the tracked list.
 
         An int index sets one item, converting it to a tracked value if necessary.
@@ -255,7 +269,7 @@ class TrackedList(TrackBase, list):
         ctx["value"] = item
         ctx["location"] = index
 
-    def _tracking_set_slice(self, ctx: TrackingContext, index: slice, items: Iterable) -> None:
+    def _tracking_set_slice(self, ctx: TrackingContext, index: slice, items: Iterable[Any]) -> None:
         """Assign ``items`` to a slice and fill the tracking context.
 
         The values are snapshotted first, so ``tl[:] = tl`` and generators are safe.
@@ -300,7 +314,7 @@ class TrackedList(TrackBase, list):
 
     @check_lock
     @track_changes
-    def __delitem__(self, index: int | slice) -> None:
+    def __delitem__(self, index: SupportsIndex | slice) -> None:
         """Delete an item or a slice from the tracked list.
 
         An int index deletes one item. A slice deletes every item it covers and is
@@ -355,7 +369,7 @@ class TrackedList(TrackBase, list):
     @merges_trees
     @check_lock
     @track_changes
-    def append(self, item: Any) -> None:
+    def append(self, item: T) -> None:
         """Append an item to the tracked list.
 
         This method appends an item to the end of the tracked list, converting
@@ -384,7 +398,7 @@ class TrackedList(TrackBase, list):
     @merges_trees
     @check_lock
     @track_changes
-    def extend(self, items: Iterable) -> None:
+    def extend(self, items: Iterable[T]) -> None:
         """Extend the tracked list with items from another list.
 
         This method extends the tracked list by appending items from another list,
@@ -423,7 +437,7 @@ class TrackedList(TrackBase, list):
         ctx["location"] = location
         ctx["path"] = ()
 
-    def __iadd__(self, other: Iterable) -> Self:  # type: ignore[misc]
+    def __iadd__(self, other: Iterable[T]) -> Self:  # type: ignore[misc, override]
         """Extend the list in place (``+=``) through :meth:`extend`.
 
         Records one ``extend`` change, converts and links new items, and honours the
@@ -512,7 +526,7 @@ class TrackedList(TrackBase, list):
     @merges_trees
     @check_lock
     @track_changes
-    def insert(self, index: int, item: Any) -> None:
+    def insert(self, index: SupportsIndex, item: T) -> None:
         """Insert an item into the tracked list.
 
         This method inserts an item at the specified index in the tracked list,
@@ -545,7 +559,7 @@ class TrackedList(TrackBase, list):
 
     @check_lock
     @track_changes
-    def remove(self, item: Any) -> None:
+    def remove(self, item: T) -> None:
         """Remove an item from the tracked list.
 
         This method removes the first occurrence of the specified item from the
@@ -582,7 +596,7 @@ class TrackedList(TrackBase, list):
 
     @check_lock
     @track_changes
-    def pop(self, index: int = -1) -> Any:
+    def pop(self, index: SupportsIndex = -1) -> T:
         """Remove and return an item from the tracked list.
 
         This method removes and returns an item at the specified index from the
@@ -663,9 +677,19 @@ class TrackedList(TrackBase, list):
         ctx["location"] = ",".join(str(i) for i in range(len(order)))
         ctx["path"] = ()
 
+    @overload
+    def sort(
+        self: "TrackedList[SupportsRichComparisonT]", *, key: None = None, reverse: bool = False
+    ) -> None: ...
+
+    @overload
+    def sort(
+        self, *, key: "Callable[[T], SupportsRichComparison]", reverse: bool = False
+    ) -> None: ...
+
     @check_lock
     @track_changes
-    def sort(self, *, key: Callable | None = None, reverse: bool = False) -> None:
+    def sort(self, *, key: Callable[[Any], Any] | None = None, reverse: bool = False) -> None:
         """Sort the tracked list.
 
         This method sorts the tracked list in place, updating the tracking context
@@ -695,7 +719,9 @@ class TrackedList(TrackBase, list):
         items = list(list.__iter__(self))
         order = sorted(
             range(len(items)),
-            key=(lambda i: key(items[i])) if key is not None else items.__getitem__,
+            key=(lambda i: key(items[i]))
+            if key is not None
+            else cast("Callable[[int], Any]", items.__getitem__),
             reverse=reverse,
         )
         self._tracking_apply_permutation(ctx, order)
@@ -717,7 +743,7 @@ class TrackedList(TrackBase, list):
         ctx = _call_context(self)
         self._tracking_apply_permutation(ctx, list(range(list.__len__(self) - 1, -1, -1)))
 
-    def copy(self, untracked: bool = True) -> "list[Any]":
+    def copy(self, untracked: bool = True) -> list[T]:
         """Return a copy of the list; this is a read.
 
         It records no change entry and works on a locked list. The result is always

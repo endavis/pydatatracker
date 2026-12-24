@@ -247,7 +247,7 @@ def fix_header(header_name: str) -> str:
     return header_name.replace("_", " ").title()
 
 
-class FrozenList(tuple):
+class FrozenList(tuple[Any, ...]):
     """An immutable list: a ``tuple`` that also compares equal to a ``list`` of the same items.
 
     The ``stack`` and ``tree`` of an entry are one, so what a reader compared with a list before
@@ -280,7 +280,7 @@ def _read_only(self: Any, *_args: Any, **_kwargs: Any) -> Any:
     raise TypeError(msg)
 
 
-class ReadOnlyDict(dict):
+class ReadOnlyDict(dict[Any, Any]):
     """A ``dict`` that cannot be changed: every writing method raises ``TypeError``.
 
     The ``extra`` of an entry is one. It still is a ``dict``, so ``json.dumps(entry.extra)``,

@@ -111,8 +111,13 @@ All public APIs include type hints for better IDE support and type checking:
 from pydatatracker import TrackedDict
 
 # Type checkers will infer the correct types
-payload: TrackedDict = TrackedDict()
+payload: TrackedDict[str, int] = TrackedDict({"a": 1})
 ```
+
+`TrackedList` and `TrackedDict` are generic, so `TrackedList[int]` and
+`TrackedDict[str, int]` work for a type checker and at run time. See
+[Type annotations](../usage/basics.md#type-annotations) for what a checker sees.
+`tests/typed_usage.py` pins the inferred types and is checked by `doit code_type_check`.
 
 Run mypy to verify type hints:
 

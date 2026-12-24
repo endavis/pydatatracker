@@ -393,6 +393,42 @@ per level, so with Python's default recursion limit they stop at about 160 level
 A plain `dict` or `list` that contains itself, directly or through other containers, cannot be
 converted: auto-convert raises `RecursionError` saying the input refers to itself.
 
+### Type annotations
+
+The package ships `py.typed`. `TrackedList[T]` is a `list[T]` and `TrackedDict[K, V]` is a
+`dict[K, V]` to a type checker, so reads return `T` or `V`, writes of the wrong type are errors,
+and `TrackedList` takes any iterable (`range`, a tuple, a generator):
+
+```python
+from pydatatracker import TrackedDict, TrackedList
+
+ints = TrackedList(range(3))          # TrackedList[int]
+ints[0]                               # int
+ints.append("text")                   # error: expected "int"
+counts: TrackedDict[str, int] = TrackedDict({"a": 1})
+counts.get("a")                       # int | None
+```
+
+At run time a call on `TrackedList[int]` returns a plain `TrackedList` and nothing is checked: the
+parameters are for the checker only. The generic classes add `Generic` to the MRO after `list`
+and `dict`; `isinstance`, `type(x)`, `copy`, `deepcopy` and `pickle` are as before. Setting
+`__orig_class__`, which Python does after a call on `TrackedList[int]`, is neither recorded nor
+copied nor pickled.
+
+With `tracking_auto_convert=True` a stored `dict` or `list` becomes a `TrackedDict` or
+`TrackedList`. Both are still a `dict` or `list`, so the declared type stays true, but the
+checker reads the declared type, not the tracked one:
+
+```python
+rows: TrackedList[dict[str, int]] = TrackedList([{"a": 1}], tracking_auto_convert=True)
+rows[0]                               # dict[str, int] to the checker; a TrackedDict at run time
+```
+
+Use `isinstance(rows[0], TrackedDict)` to reach the tracking methods of a child. An empty
+container needs a type, as an empty `dict` does: `ints: TrackedList[int] = TrackedList()`.
+Observers are `Callable[[ChangeLogEntry], object]`, and iterating a `ChangeCollector` yields
+`ChangeLogEntry`. `disallow_any_generics` is on for the package's own source.
+
 ### Observers
 
 Register observers to receive every `ChangeLogEntry` as it happens. The bundled

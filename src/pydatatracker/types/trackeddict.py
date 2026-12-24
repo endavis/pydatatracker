@@ -42,7 +42,7 @@ Classes:
 
 # Standard Library
 from collections.abc import Hashable, Iterable, Iterator
-from typing import Any, ClassVar, Self
+from typing import TYPE_CHECKING, Any, ClassVar, Self, overload
 
 # 3rd Party
 # Project
@@ -58,11 +58,15 @@ from ._trackbase import (
     track_changes,
 )
 
+if TYPE_CHECKING:
+    from _typeshed import SupportsKeysAndGetItem
+
+
 # Sentinel distinguishing "no default given" from an explicit ``default=None``.
 _MISSING: Any = object()
 
 
-class TrackedDict(TrackBase, dict):
+class TrackedDict[K, V](TrackBase, dict[K, V]):
     """A dictionary class that tracks changes to its items.
 
     This class extends both TrackBase and Python's built-in dict to provide
@@ -70,6 +74,11 @@ class TrackedDict(TrackBase, dict):
     that require monitoring and logging modifications to dictionary data structures.
     The class includes methods for locking and unlocking the dictionary, notifying
     observers of changes, and maintaining a history of original values.
+
+    ``TrackedDict[str, int]`` is a dict of ``str`` to ``int`` to a type checker, and reads
+    return ``int``. With ``tracking_auto_convert=True`` a stored ``dict`` or ``list``
+    becomes a ``TrackedDict`` or ``TrackedList``, which is a ``dict`` or ``list``, so the
+    declared type stays true; the checker just does not know the stored value is tracked.
 
     """
 
@@ -86,7 +95,120 @@ class TrackedDict(TrackBase, dict):
         except Exception as exc:
             return f"<unrepresentable {type(self).__name__}: {type(exc).__name__}>"
 
+    @overload
     def __init__(
+        self,
+        /,
+        *,
+        tracking_name: str | None = None,
+        tracking_auto_convert: bool = False,
+        tracking_parent: "TrackBase | None" = None,
+        tracking_location: str | None = "",
+        tracking_capture_snapshots: bool | None = None,
+        tracking_capture_stack: bool | None = None,
+        tracking_record_init: bool | None = None,
+        tracking_max_changes: int | None = None,
+    ) -> None: ...
+
+    @overload
+    def __init__(
+        self: "TrackedDict[str, V]",
+        /,
+        *,
+        tracking_name: str | None = None,
+        tracking_auto_convert: bool = False,
+        tracking_parent: "TrackBase | None" = None,
+        tracking_location: str | None = "",
+        tracking_capture_snapshots: bool | None = None,
+        tracking_capture_stack: bool | None = None,
+        tracking_record_init: bool | None = None,
+        tracking_max_changes: int | None = None,
+        **kwargs: V,
+    ) -> None: ...
+
+    @overload
+    def __init__(
+        self,
+        map: "SupportsKeysAndGetItem[K, V]",
+        /,
+        *,
+        tracking_name: str | None = None,
+        tracking_auto_convert: bool = False,
+        tracking_parent: "TrackBase | None" = None,
+        tracking_location: str | None = "",
+        tracking_capture_snapshots: bool | None = None,
+        tracking_capture_stack: bool | None = None,
+        tracking_record_init: bool | None = None,
+        tracking_max_changes: int | None = None,
+    ) -> None: ...
+
+    @overload
+    def __init__(
+        self: "TrackedDict[str, V]",
+        map: "SupportsKeysAndGetItem[str, V]",
+        /,
+        *,
+        tracking_name: str | None = None,
+        tracking_auto_convert: bool = False,
+        tracking_parent: "TrackBase | None" = None,
+        tracking_location: str | None = "",
+        tracking_capture_snapshots: bool | None = None,
+        tracking_capture_stack: bool | None = None,
+        tracking_record_init: bool | None = None,
+        tracking_max_changes: int | None = None,
+        **kwargs: V,
+    ) -> None: ...
+
+    @overload
+    def __init__(
+        self,
+        m: Iterable[tuple[K, V]],
+        /,
+        *,
+        tracking_name: str | None = None,
+        tracking_auto_convert: bool = False,
+        tracking_parent: "TrackBase | None" = None,
+        tracking_location: str | None = "",
+        tracking_capture_snapshots: bool | None = None,
+        tracking_capture_stack: bool | None = None,
+        tracking_record_init: bool | None = None,
+        tracking_max_changes: int | None = None,
+    ) -> None: ...
+
+    @overload
+    def __init__(
+        self: "TrackedDict[str, V]",
+        m: Iterable[tuple[str, V]],
+        /,
+        *,
+        tracking_name: str | None = None,
+        tracking_auto_convert: bool = False,
+        tracking_parent: "TrackBase | None" = None,
+        tracking_location: str | None = "",
+        tracking_capture_snapshots: bool | None = None,
+        tracking_capture_stack: bool | None = None,
+        tracking_record_init: bool | None = None,
+        tracking_max_changes: int | None = None,
+        **kwargs: V,
+    ) -> None: ...
+
+    @overload
+    def __init__(
+        self: "TrackedDict[str, str]",
+        m: Iterable[list[str]],
+        /,
+        *,
+        tracking_name: str | None = None,
+        tracking_auto_convert: bool = False,
+        tracking_parent: "TrackBase | None" = None,
+        tracking_location: str | None = "",
+        tracking_capture_snapshots: bool | None = None,
+        tracking_capture_stack: bool | None = None,
+        tracking_record_init: bool | None = None,
+        tracking_max_changes: int | None = None,
+    ) -> None: ...
+
+    def __init__(  # type: ignore[misc]  # mypy cannot match ``*args``/``**kwargs`` to overloads
         self,
         *args: Any,
         tracking_name: str | None = None,
@@ -207,7 +329,7 @@ class TrackedDict(TrackBase, dict):
 
     @check_lock
     @track_changes
-    def __delitem__(self, key: Hashable) -> None:
+    def __delitem__(self, key: K) -> None:
         """Delete a key-value pair from the dictionary and track the change.
 
         This method deletes a key-value pair from the dictionary while tracking the
@@ -244,7 +366,7 @@ class TrackedDict(TrackBase, dict):
     @merges_trees
     @check_lock
     @track_changes
-    def __setitem__(self, key: Hashable, value: Any) -> None:
+    def __setitem__(self, key: K, value: V) -> None:
         """Set a key-value pair in the dictionary and track the change.
 
         This method sets a key-value pair in the dictionary while tracking the
@@ -288,9 +410,18 @@ class TrackedDict(TrackBase, dict):
         ctx["value"] = value
         ctx["location"] = key
 
+    @overload
+    def pop(self, key: K, /) -> V: ...
+
+    @overload
+    def pop(self, key: K, default: V, /) -> V: ...
+
+    @overload
+    def pop[T](self, key: K, default: T, /) -> V | T: ...
+
     @check_lock
     @track_changes
-    def pop(self, key: Hashable, default: Any = _MISSING) -> Any:
+    def pop(self, key: K, default: Any = _MISSING) -> Any:
         """Remove and return the value for a specified key from the dictionary.
 
         This method removes the specified key from the dictionary and returns its
@@ -333,7 +464,7 @@ class TrackedDict(TrackBase, dict):
 
     @check_lock
     @track_changes
-    def popitem(self) -> tuple:
+    def popitem(self) -> tuple[K, V]:
         """Remove and return a (key, value) pair from the dictionary.
 
         This method removes and returns a (key, value) pair from the dictionary. The
@@ -363,7 +494,18 @@ class TrackedDict(TrackBase, dict):
 
         return key, value
 
-    @materialises_iterables(lambda *args: range(len(args)), mapping=True)
+    @overload
+    def update(self, m: "SupportsKeysAndGetItem[K, V]", /, **kwargs: V) -> None: ...
+
+    @overload
+    def update(self, m: Iterable[tuple[K, V]], /, **kwargs: V) -> None: ...
+
+    @overload
+    def update(self: "TrackedDict[str, V]", /, **kwargs: V) -> None: ...
+
+    @materialises_iterables(  # type: ignore[misc]  # mypy cannot match ``*args`` to overloads
+        lambda *args: range(len(args)), mapping=True
+    )
     @merges_trees(pairs=True)
     @check_lock
     @track_changes
@@ -399,7 +541,7 @@ class TrackedDict(TrackBase, dict):
         old_values: dict[Hashable, Any] = {}
         pairs: list[tuple[Any, Any]] = []
         all_existing = True
-        transformed_data: dict[Hashable, Any] = {}
+        transformed_data: dict[Any, Any] = {}
         incoming = dict(*args, **kwargs)
         converted_values = self._tracking_store_items(
             (value, key) for key, value in incoming.items()
@@ -429,10 +571,18 @@ class TrackedDict(TrackBase, dict):
         ctx["value"] = transformed_data
         ctx["path"] = ()
 
+    @overload
+    def setdefault[T](
+        self: "TrackedDict[K, T | None]", key: K, default: None = None, /
+    ) -> T | None: ...
+
+    @overload
+    def setdefault(self, key: K, default: V, /) -> V: ...
+
     @merges_trees
     @check_lock
     @track_changes
-    def setdefault(self, key: Hashable, default: Any | None = None) -> Any:
+    def setdefault(self, key: K, default: Any = None) -> Any:
         """Set a default value for a key if it is not already in the dictionary.
 
         This method sets a default value for a specified key if the key is not already
@@ -510,7 +660,7 @@ class TrackedDict(TrackBase, dict):
 
         ctx["action"] = "remove"
 
-    def copy(self, untracked: bool = True) -> dict:
+    def copy(self, untracked: bool = True) -> dict[K, V]:
         """Return a copy of the dictionary; this is a read.
 
         It records no change entry and works on a locked dictionary. The result is
@@ -548,8 +698,8 @@ class TrackedDict(TrackBase, dict):
             left.remove(key)
             yield f"['{key}']", self[key], not left
 
-    def __ior__(  # type: ignore[misc]  # pyright: ignore[reportIncompatibleMethodOverride]
-        self, other: Any
+    def __ior__(  # type: ignore[misc, override]  # pyright: ignore[reportIncompatibleMethodOverride]
+        self, other: "SupportsKeysAndGetItem[K, V] | Iterable[tuple[K, V]]"
     ) -> Self:
         """In-place OR operation (``|=``) override for TrackedDict.
 

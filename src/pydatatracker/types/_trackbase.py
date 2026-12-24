@@ -53,7 +53,7 @@ from collections import deque
 from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
 from functools import partial, wraps
 from pathlib import Path
-from typing import Any, ClassVar, Literal
+from typing import Any, ClassVar, Literal, Protocol, cast, overload
 
 # 3rd Party
 # Project
@@ -383,9 +383,21 @@ class _TreeLockHold:
 _UNLOCKED_BODIES: dict[Callable[..., Any], Callable[..., Any]] = {}
 
 
-def merges_trees(
-    method: Callable[..., Any] | None = None, *, pairs: bool = False
-) -> Callable[..., Any]:
+class _MethodDecorator(Protocol):
+    """A decorator that keeps the signature of the method it wraps."""
+
+    def __call__[**P, R](self, method: Callable[P, R], /) -> Callable[P, R]: ...
+
+
+@overload
+def merges_trees[**P, R](method: Callable[P, R], *, pairs: bool = False) -> Callable[P, R]: ...
+
+
+@overload
+def merges_trees(method: None = None, *, pairs: bool = False) -> _MethodDecorator: ...
+
+
+def merges_trees(method: Callable[..., Any] | None = None, *, pairs: bool = False) -> Any:
     """Merge the tree locks of already-tracked arguments into the instance's before storing.
 
     Place this outermost (or just below ``materialises_iterables``), above
@@ -443,7 +455,7 @@ def materialises_iterables(
     positions: Callable[..., Iterable[int]],
     *,
     mapping: bool = False,
-) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+) -> _MethodDecorator:
     """Read the iterable arguments of a mutator once, before ``merges_trees`` scans them.
 
     Place this above ``merges_trees``. A generator, set, deque, dict view or
@@ -463,7 +475,7 @@ def materialises_iterables(
 
     """
 
-    def decorator(method: Callable[..., Any]) -> Callable[..., Any]:
+    def decorator[**P, R](method: Callable[P, R]) -> Callable[P, R]:
         @wraps(method)
         def wrapper(self: Any, *args: Any, **kwargs: Any) -> Any:
             wanted = set(positions(*args))
@@ -483,12 +495,12 @@ def materialises_iterables(
                 )
             return method(self, *args, **kwargs)
 
-        return wrapper
+        return cast("Callable[P, R]", wrapper)
 
     return decorator
 
 
-def check_lock(method: Callable[..., Any]) -> Callable[..., Any]:
+def check_lock[**P, R](method: Callable[P, R]) -> Callable[P, R]:
     """Ensure methods are not called on locked objects.
 
     This decorator wraps a method to check if the instance is locked before
@@ -542,7 +554,7 @@ def check_lock(method: Callable[..., Any]) -> Callable[..., Any]:
             if _deferred_total:
                 _settle_links()
 
-    return wrapper
+    return cast("Callable[P, R]", wrapper)
 
 
 TrackingContext = dict[str, Any]
@@ -768,7 +780,7 @@ def _call_context(owner: Any) -> TrackingContext:
     raise RuntimeError("a tracked method body ran outside its tracked call")
 
 
-def track_changes(method: Callable[..., Any]) -> Callable[..., Any]:
+def track_changes[**P, R](method: Callable[P, R]) -> Callable[P, R]:
     """Track changes made to an object.
 
     This decorator wraps a method to monitor changes to the object.
@@ -807,7 +819,7 @@ def track_changes(method: Callable[..., Any]) -> Callable[..., Any]:
         return _run_tracked(self, method, args, kwargs)
 
     _UNLOCKED_BODIES[wrapper] = unlocked
-    return wrapper
+    return cast("Callable[P, R]", wrapper)
 
 
 MAX_OBSERVER_CHAIN = 100
@@ -2431,8 +2443,8 @@ class TrackBase:
         with _TreeLockHold(self):
             attributes: dict[str, Any] = {}
             for key, value in self.__dict__.items():
-                if key in _TRACKING_RUNTIME_KEYS:
-                    continue
+                if key in _TRACKING_RUNTIME_KEYS or key == "__orig_class__":
+                    continue  # ``__orig_class__``: set by ``TrackedList[int]()``, not state
                 if key.startswith("_tracking_") and isinstance(value, list | set | dict):
                     value = copy.copy(value)
                 attributes[key] = value
@@ -2523,7 +2535,7 @@ class TrackBase:
         raise NotImplementedError
 
     def tracking_add_observer(
-        self, observer: Callable, priority: int = 50, weak: bool = False
+        self, observer: Callable[[ChangeLogEntry], object], priority: int = 50, weak: bool = False
     ) -> None:
         """Add an observer to the list of observers for tracking changes.
 
@@ -2589,7 +2601,7 @@ class TrackBase:
             if not bucket:
                 del self._tracking_observer_index[entry.key]
 
-    def tracking_remove_observer(self, observer: Callable) -> None:
+    def tracking_remove_observer(self, observer: Callable[[ChangeLogEntry], object]) -> None:
         """Remove an observer from the list of observers for tracking changes.
 
         Observers are matched by equality, so a bound method removes the entry
