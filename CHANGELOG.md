@@ -49,6 +49,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   history could list it out of order. An observer failure of a nested change is raised by the
   outermost call. Migration: an observer that mutated the tree and relied on being called again
   immediately, inside its own notification, is now called after the current round.
+- Observers that keep changing the tree now end with a `RecursionError` ("observers keep changing
+  the tree") from the outermost call instead of running without end. The limits are
+  `MAX_OBSERVER_CHAIN` (100 links, each change made by an observer reacting to the previous one)
+  and `MAX_OBSERVER_REACTIONS` (10,000 changes made by observers reacting to other observers in one
+  call); one observer making any number of changes for one event is not limited. Past a limit the
+  change and every earlier one stay stored and recorded at every parent, and no further observer
+  is called. Migration: bound an observer that changes its own tree by a condition.
 
 ### Changed
 

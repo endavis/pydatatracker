@@ -12,7 +12,13 @@ from typing import Any
 import pytest
 
 from pydatatracker import TrackedAttr, TrackedDict, TrackedList
-from pydatatracker.types._trackbase import TrackBase, _calls, _same_value
+from pydatatracker.types._trackbase import (
+    MAX_OBSERVER_CHAIN,
+    MAX_OBSERVER_REACTIONS,
+    TrackBase,
+    _calls,
+    _same_value,
+)
 from pydatatracker.utils.changelog import ChangeLogEntry
 
 
@@ -643,3 +649,124 @@ def test_a_mutation_before_init_raises_attribute_error(kind: str) -> None:
 
     with pytest.raises(AttributeError):
         _EarlyList() if kind == "list" else _EarlyDict()
+
+
+class _Runaway(BaseException):
+    """Stops a test whose observer chain is not ended by the limit (propagates at once)."""
+
+
+def _runaway_guard(calls: list[int], bound: int) -> None:
+    calls.append(1)
+    if len(calls) > bound:
+        raise _Runaway(f"more than {bound} observer calls")
+
+
+def _history_is_complete(container: TrackBase, expected_changes: int) -> bool:
+    return len(container.tracking_changes()) == expected_changes
+
+
+def test_a_chain_of_single_changes_ends_with_recursion_error() -> None:
+    calls: list[int] = []
+    d = TrackedDict({"n": 0})
+
+    def observer(_entry: ChangeLogEntry) -> None:
+        _runaway_guard(calls, MAX_OBSERVER_CHAIN + 5)
+        d["n"] = len(calls) + 1000
+
+    d.tracking_add_observer(observer)
+    before = len(d.tracking_changes())
+    with pytest.raises(RecursionError, match="observers keep changing the tree"):
+        d["n"] = -1
+    # the outermost call's entry, one per link and the over-limit one: all recorded
+    assert len(calls) == MAX_OBSERVER_CHAIN + 1
+    assert _history_is_complete(d, before + MAX_OBSERVER_CHAIN + 2)
+    assert not _calls.scopes
+    d.tracking_remove_observer(observer)
+    d["n"] = 5
+    assert d["n"] == 5
+    assert len(d.tracking_changes()) == before + MAX_OBSERVER_CHAIN + 3
+
+
+def test_two_changes_per_event_end_quickly_instead_of_growing_exponentially() -> None:
+    calls: list[int] = []
+    d = TrackedDict({"n": 0})
+
+    def observer(_entry: ChangeLogEntry) -> None:
+        _runaway_guard(calls, 4 * MAX_OBSERVER_REACTIONS)
+        d["n"] = len(calls) + 1000
+        d["m"] = len(calls) + 2000
+
+    d.tracking_add_observer(observer)
+    with pytest.raises(RecursionError, match="observers keep changing the tree"):
+        d["n"] = -1
+    assert len(calls) <= 2 * MAX_OBSERVER_REACTIONS
+    assert not _calls.scopes
+    d.tracking_remove_observer(observer)
+    d["n"] = 5
+    assert d["n"] == 5
+
+
+def test_a_chain_across_a_child_and_its_parent_ends_and_keeps_both_histories() -> None:
+    calls: list[int] = []
+    parent = TrackedDict(tracking_auto_convert=True)
+    parent["kid"] = {"n": 0}
+    kid = parent["kid"]
+
+    def observer(_entry: ChangeLogEntry) -> None:
+        _runaway_guard(calls, MAX_OBSERVER_CHAIN + 5)
+        kid["n"] = len(calls) + 1000
+
+    parent.tracking_add_observer(observer)
+    kid_before = len(kid.tracking_changes())
+    parent_before = len(parent.tracking_changes())
+    with pytest.raises(RecursionError, match="observers keep changing the tree"):
+        kid["n"] = -1
+    assert len(calls) <= MAX_OBSERVER_CHAIN + 1
+    assert len(kid.tracking_changes()) == kid_before + MAX_OBSERVER_CHAIN + 2
+    assert len(parent.tracking_changes()) == parent_before + MAX_OBSERVER_CHAIN + 2
+    assert not _calls.scopes
+    parent.tracking_remove_observer(observer)
+    kid["n"] = 7
+    assert parent["kid"]["n"] == 7
+
+
+def test_a_long_finite_chain_below_the_limit_works() -> None:
+    length = MAX_OBSERVER_CHAIN - 10
+    d = TrackedDict({"n": 0})
+
+    def observer(entry: ChangeLogEntry) -> None:
+        if d["n"] < length:
+            d["n"] = d["n"] + 1
+
+    d.tracking_add_observer(observer)
+    before = len(d.tracking_changes())
+    d["n"] = 1
+    assert d["n"] == length
+    assert len(d.tracking_changes()) == before + length
+
+
+def test_one_observer_making_many_changes_for_one_event_works() -> None:
+    count = 3 * MAX_OBSERVER_REACTIONS
+    items = TrackedList()
+    seen: list[int] = []
+
+    def observer(entry: ChangeLogEntry) -> None:
+        seen.append(1)
+        if len(seen) > 2 * count:
+            raise _Runaway("too many deliveries")
+        if entry.extra["action"] == "reset":
+            return
+        if not items or len(items) == 1:
+            for i in range(count):
+                items.append(i)
+
+    items.tracking_add_observer(observer)
+    before = len(items.tracking_changes())
+    items.append(-1)
+    assert len(items) == count + 1
+    assert len(items.tracking_changes()) == before + count + 1
+
+
+def test_the_limits_are_named_constants_with_sensible_values() -> None:
+    assert MAX_OBSERVER_CHAIN >= 10
+    assert MAX_OBSERVER_REACTIONS >= 1000

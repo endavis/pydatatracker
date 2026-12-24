@@ -426,7 +426,15 @@ TrackingContext = dict[str, Any]
 """One tracked call's change details: ``action``, ``value``, ``location``, and so on."""
 
 
-_calls = threading.local()
+class _CallState(threading.local):
+    """Per-thread call state; each thread starts with empty stacks."""
+
+    def __init__(self) -> None:
+        self.stack: list[tuple[Any, Any, Any]] = []
+        self.scopes: list[_ChangeScope] = []
+
+
+_calls = _CallState()
 """Per-thread state of the tracked calls now running.
 
 ``stack`` holds ``(owner, context, journal)`` for each call. The journal lists the child
@@ -528,6 +536,38 @@ def track_changes(method: Callable[..., Any]) -> Callable[..., Any]:
     return wrapper
 
 
+MAX_OBSERVER_CHAIN = 100
+"""Longest chain of changes in which each is made by an observer reacting to the last.
+
+The change made by the outermost call is link 0. A change that would be link
+``MAX_OBSERVER_CHAIN + 1`` is recorded, but no observer is called for it and the outermost
+call raises ``RecursionError``.
+"""
+
+MAX_OBSERVER_REACTIONS = 10_000
+"""Most changes, in one outermost call, made by observers reacting to other observers.
+
+Only links 2 and beyond count, so one observer making any number of changes in reaction
+to one event is not limited. This stops an observer that makes several changes per event
+from growing the work exponentially until the chain limit is reached.
+"""
+
+_OVERFLOW_MESSAGE = (
+    "observers keep changing the tree: a change made by an observer reacting to a change "
+    "made by an observer exceeded the limit ({limit}); the change was recorded but no "
+    "observer was called for it"
+)
+
+
+def _contains(failure: BaseException, target: BaseException) -> bool:
+    """Return True if ``failure`` is ``target`` or an exception group holding it."""
+    if failure is target:
+        return True
+    if isinstance(failure, BaseExceptionGroup):
+        return any(_contains(inner, target) for inner in failure.exceptions)
+    return False
+
+
 def _same_value(old: Any, new: Any) -> bool:
     """Return True if replacing ``old`` with ``new`` changes nothing a log would show.
 
@@ -558,9 +598,10 @@ class _Delivery:
     every ancestor too, and ``run`` also calls the observers. Each step happens once.
     """
 
-    __slots__ = ("entry", "forwards", "node", "received")
+    __slots__ = ("depth", "entry", "forwards", "node", "received")
 
-    def __init__(self, node: Any, entry: ChangeLogEntry) -> None:
+    def __init__(self, node: Any, entry: ChangeLogEntry, depth: int = 0) -> None:
+        self.depth = depth
         self.node = node
         self.entry: ChangeLogEntry | None = entry
         self.received = False
@@ -577,10 +618,12 @@ class _Delivery:
         """Return one delivery per live parent of the node, made on first use."""
         if self.forwards is None:
             entry = self.entry
-            if entry is None:
-                return []
+            if entry is None or not self.node._tracking_parents:
+                self.forwards = []
+                return self.forwards
             self.forwards = [
-                _Delivery(parent, entry) for _uuid, parent in self.node._tracking_parent_items()
+                _Delivery(parent, entry, self.depth)
+                for _uuid, parent in self.node._tracking_parent_items()
             ]
         return self.forwards
 
@@ -592,8 +635,12 @@ class _Delivery:
 
     def run(self) -> None:
         """Record the entry at the node if needed, then notify its observers and parents."""
-        if self.receive():
-            self.node._tracking_deliver_change(self)
+        if self.received:
+            if self.entry is None:
+                return
+        elif not self.receive():
+            return
+        self.node._tracking_deliver_change(self)
 
 
 class _ChangeScope:
@@ -607,7 +654,7 @@ class _ChangeScope:
     ends. The caller must hold the tree lock for the whole ``with`` block.
     """
 
-    __slots__ = ("current", "node", "opened", "operation", "queue")
+    __slots__ = ("current", "node", "opened", "operation", "overflow", "queue", "reactions")
 
     def __init__(self, node: Any, operation: str | None = None) -> None:
         self.node = node
@@ -615,6 +662,8 @@ class _ChangeScope:
         self.queue: deque[_Delivery] = deque()
         self.current: _Delivery | None = None
         self.opened = False
+        self.reactions = 0
+        self.overflow: RecursionError | None = None
 
     def covers(self, node: Any) -> bool:
         """Return True if a change on ``node`` is delivered by this scope."""
@@ -625,9 +674,10 @@ class _ChangeScope:
         )
 
     def __enter__(self) -> "_ChangeScope":
-        joined = _covering_scope(self.node)
-        if joined is not None:
-            return joined
+        if _calls.scopes:
+            joined = _covering_scope(self.node)
+            if joined is not None:
+                return joined
         self.opened = True
         _calls.scopes.append(self)
         return self
@@ -646,21 +696,41 @@ class _ChangeScope:
             settle: Record the entry at the ancestors now.
 
         """
-        if self.current is not None:
-            self.current.settle()
+        current = self.current
+        depth = 0
+        if current is not None:
+            current.settle()
+            depth = current.depth + 1
         if self.queue:
             self.queue[-1].settle()
-        delivery = _Delivery(node, entry)
-        delivery.receive()
+        delivery = _Delivery(node, entry, depth)
+        if depth > 1:
+            self.reactions += 1
+        if depth > MAX_OBSERVER_CHAIN or self.reactions > MAX_OBSERVER_REACTIONS:
+            # Keep every history complete, but call no observer for this entry.
+            delivery.settle()
+            limit = MAX_OBSERVER_CHAIN if depth > MAX_OBSERVER_CHAIN else MAX_OBSERVER_REACTIONS
+            error = RecursionError(_OVERFLOW_MESSAGE.format(limit=limit))
+            if self.overflow is None:
+                self.overflow = error
+            raise error
         if settle:
             delivery.settle()
         self.queue.append(delivery)
 
     def _drain(self) -> list[Exception]:
-        """Deliver the queued entries in order, also those queued meanwhile."""
+        """Deliver the queued entries in order, also those queued meanwhile.
+
+        After a runaway chain (``overflow``) the rest are only recorded, no observer runs.
+        """
         failures: list[Exception] = []
         while self.queue:
             self.current = delivery = self.queue.popleft()
+            if self.overflow is not None:
+                # No more observers after a runaway: only keep every history complete.
+                delivery.settle()
+                self.current = None
+                continue
             try:
                 if delivery.node._tracking_tree_lock is self.node._tracking_tree_lock:
                     delivery.run()
@@ -681,6 +751,9 @@ class _ChangeScope:
                 failures = self._drain()
         finally:
             _calls.scopes.remove(self)
+        overflow = self.overflow
+        if overflow is not None and not any(_contains(f, overflow) for f in failures):
+            failures.append(overflow)
         if not failures:
             return
         if exc is not None:
@@ -704,13 +777,11 @@ class _ChangeScope:
 
 def _covering_scope(node: Any) -> "_ChangeScope | None":
     """Return the innermost open scope of this thread that delivers ``node``'s changes."""
-    scopes: list[_ChangeScope] | None = getattr(_calls, "scopes", None)
-    if scopes is None:
-        _calls.scopes = []
-        return None
-    for scope in reversed(scopes):
-        if scope.covers(node):
-            return scope
+    scopes = _calls.scopes
+    if scopes:
+        for scope in reversed(scopes):
+            if scope.covers(node):
+                return scope
     return None
 
 
@@ -737,9 +808,7 @@ def _run_tracked(self: Any, method: Callable[..., Any], args: Any, kwargs: Any) 
         ctx: TrackingContext = {}
         journal: list[tuple[Any, Any, Any]] = []
 
-        stack = getattr(_calls, "stack", None)
-        if stack is None:
-            stack = _calls.stack = []
+        stack = _calls.stack
         stack.append((self, ctx, journal))
         try:
             result = method(self, *args, **kwargs)
@@ -750,7 +819,12 @@ def _run_tracked(self: Any, method: Callable[..., Any], args: Any, kwargs: Any) 
         stack.pop()
 
         replaces: list[tuple[Any, Any]] | None = ctx.pop("_replaces", None)
-        unchanged = replaces is not None and all(_same_value(o, n) for o, n in replaces)
+        unchanged = replaces is not None
+        if replaces is not None:
+            for old, new in replaces:
+                if not _same_value(old, new):
+                    unchanged = False
+                    break
         if "action" in ctx and not unchanged:
             if snapshots:
                 ctx["data_pre_change"] = data_pre_change
@@ -1944,10 +2018,9 @@ class TrackBase:
         if change_log_entry is None:
             return
         failures: list[Exception] = []
-        priorities = sorted(self._tracking_observers.keys())
-        for priority in priorities:
-            entries = self._tracking_observers[priority]
-            for entry in list(entries):
+        observers = self._tracking_observers
+        for priority in sorted(observers) if observers else ():
+            for entry in list(observers[priority]):
                 observer = entry.get()
                 if observer is None:
                     self._tracking_drop_observer_entry(entry)

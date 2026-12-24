@@ -59,6 +59,16 @@ in the order they happened, and each parent's history lists them in that order t
 failure raised by a nested change surfaces from the outermost call. A change to another tree
 is delivered when that call ends.
 
+Observers that keep changing the tree are stopped. A chain of changes in which each is made by an
+observer reacting to the previous one is limited to `MAX_OBSERVER_CHAIN` (100) links, and the
+changes made by observers reacting to other observers' changes (link 2 and beyond) in one outermost
+call to `MAX_OBSERVER_REACTIONS` (10,000), which also stops an observer that makes two changes per
+event from growing exponentially. One observer making any number of changes in reaction to one
+event is not limited. Past a limit the change is still stored and recorded, at every parent too,
+but no observer is called for it or for the entries still waiting; the outermost call raises a
+`RecursionError` saying that observers keep changing the tree, the lock is released and the next
+call works. Both constants are in `pydatatracker.types._trackbase`.
+
 In-place operators (`list += x`, `list *= n`, `dict |= x`) and slice assignment or
 deletion on a `TrackedList` are tracked and respect `lock()`. A slice change is one
 `update` entry whose location is `repr(slice)`, for example `slice(0, 2, None)`.
