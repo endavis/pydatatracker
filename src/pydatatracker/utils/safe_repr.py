@@ -1,8 +1,7 @@
 """Exception-safe ``repr()`` shared by the change-log and tracked containers.
 
 This module imports nothing from ``pydatatracker`` so both ``utils.changelog``
-and ``types._trackbase`` can use it without an import cycle. It is shared so other
-callers (for example issue 195) can reuse it.
+and ``types._trackbase`` can use it without an import cycle.
 """
 
 from typing import Any

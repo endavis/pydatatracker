@@ -45,11 +45,9 @@ import threading
 from random import getrandbits
 from typing import Any
 
-from .safe_repr import safe_repr
-
 # 3rd Party
-
 # Project
+from .safe_repr import safe_repr
 
 # Globals
 _IGNORE_IN_STACK: list[str] = []
