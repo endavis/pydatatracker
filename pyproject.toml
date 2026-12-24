@@ -129,6 +129,12 @@ ignore = []
 "tests/benchmarks/*.py" = [
     "ANN401",  # benchmark fixture has no py.typed
 ]
+"scripts/benchmark.py" = [
+    "ANN401",  # the measured subjects are tracked and plain containers behind one Any
+    "B018",    # a bare read is the operation being timed
+    "B023",    # each timed case runs inside the loop that defines it
+    "RUF001",  # the tables print the micro sign in "µs"
+]
 "src/pydatatracker/**/*.py" = [
     "ANN401",  # tracked containers hold arbitrary user values; Any is the honest type
 ]

@@ -159,7 +159,7 @@ recent = payload.tracking_changes_since(latest.created_time)
 
 ## Benchmarking observability costs
 
-Run `uv run python scripts/benchmark.py` to quantify how actors, snapshots, and stack capture affect throughput. Compare modes before enabling diagnostic knobs in production.
+Run `uv run python scripts/benchmark.py --only diagnostics` to quantify how actors, snapshots, and stack capture affect throughput (the figures are on the [Performance](performance.md) page). Compare modes before enabling diagnostic knobs in production.
 
 ## Async observers
 Use `async_queue_observer` to forward change dictionaries into an `asyncio.Queue` while continuing to operate in synchronous contexts.
