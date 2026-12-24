@@ -47,6 +47,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `TrackedList` now takes the indexes `list` takes (#215). `__setitem__`, `__delitem__`, `insert`
+  and `pop` accept objects with `__index__` (such as `numpy.int64`) and `bool`, and the recorded
+  `location` is a plain `int`. A float index raises `TypeError` before anything is converted or
+  linked, so `insert(1.5, child)` no longer changes the list or leaves a phantom child. `del` of an
+  out-of-range index says `list assignment index out of range`, as `list` does.
 - With `tracking_capture_stack=True` and no explicit actor, the actor is now the first frame
   outside the package instead of a line inside `changelog.py`, and the recorded stack skips the
   package's own frames, so its 25-frame limit counts caller frames only (#219).
