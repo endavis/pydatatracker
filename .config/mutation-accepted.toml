@@ -1315,6 +1315,55 @@ diff = '''
 +            for start in range(0, max(len(line), 2), _FORMAT_PIECE_WIDTH)
 '''
 
+[[accepted]]
+module = "pydatatracker.types._locks"
+function = "x__purge_blocked"
+reason = "A container dies only after its value was taken out, and a value that is alive keeps the container it leads to alive until a removal, which scans at once: only the value can be gone here, and it then has no tally (#261)."
+diff = '''
+-            container is None
+-            or value is None
++            container is None and value is None
+'''
+
+[[accepted]]
+module = "pydatatracker.types._locks"
+function = "x__relink_blocked"
+reason = "A container dies only after its value was taken out, and a value that is alive keeps the container it leads to alive until a removal, which scans at once: only the value can be gone here, and it then has no tally (#261)."
+diff = '''
+-            container is None
+-            or value is None
++            container is None and value is None
+'''
+
+[[accepted]]
+module = "pydatatracker.types._locks"
+function = "x__relink_blocked"
+reason = "An entry moves with its group at a merge and both ends share that group, so either both locks are the scanned one or neither is (#261)."
+diff = '''
+-            or container._tracking_tree_lock is not group
+-            or value._tracking_tree_lock is not group
++            or container._tracking_tree_lock is not group and value._tracking_tree_lock is not group
+'''
+
+[[accepted]]
+module = "pydatatracker.types._locks"
+function = "x__relink_blocked"
+reason = "Linking a value takes it off the tally, so a value linked since is dropped by the tally check just before (#261)."
+diff = '''
+-            or value._tracking_uuid in container._tracking_child_tracked_items
+-            or container._tracking_tree_lock is not group
++            or value._tracking_uuid in container._tracking_child_tracked_items and container._tracking_tree_lock is not group
+'''
+
+[[accepted]]
+module = "pydatatracker.types._pipeline"
+function = "xǁ_Deliveryǁ__init__"
+reason = "The default is used only for an entry delivered outside a call, and only the depth of a queued delivery is ever read (#261)."
+diff = '''
+-def __init__(self, node: Any, entry: ChangeLogEntry, depth: int = 0, skip: Any = None) -> None:
++def __init__(self, node: Any, entry: ChangeLogEntry, depth: int = 1, skip: Any = None) -> None:
+'''
+
 # [[accepted]]
 # module = "pydatatracker.exporters"
 # function = "xǁJsonLinesExporterǁexport"
