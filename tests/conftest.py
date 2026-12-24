@@ -11,6 +11,29 @@ import click.globals
 import pytest
 from hypothesis import HealthCheck, settings
 
+# Address space of each process of a mutation run (#258); the package's tests pass with half of it.
+#
+# mutmut limits the time of a mutant, not its memory. A mutant that makes a loop allocate without
+# end used all the memory of the machine, which stopped the whole run and other programs with it.
+# mutmut imports this file in its own process and forks a process per mutant, so each one inherits
+# the limit: such a mutant raises MemoryError, fails a test and counts as killed.
+MUTATION_MEMORY_LIMIT = 2 * 1024**3
+
+
+def _limit_memory() -> None:
+    """Lower the soft limit on this process's address space, never raise it."""
+    if sys.platform == "win32":  # mutmut does not run there, and there is no such limit
+        return
+    import resource  # not on Windows
+
+    soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+    if soft == resource.RLIM_INFINITY or soft > MUTATION_MEMORY_LIMIT:
+        resource.setrlimit(resource.RLIMIT_AS, (MUTATION_MEMORY_LIMIT, hard))
+
+
+if "mutmut" in sys.modules:  # a normal run does not load it and has no limit
+    _limit_memory()
+
 # CI profile: fewer examples, no deadline.
 #
 # `deadline=None` rather than a larger number (#736). These are property tests
