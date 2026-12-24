@@ -33,7 +33,7 @@ plain time; they depend on the machine, so read them as orders of magnitude.
 - **A write costs 6 to 8 microseconds**, several hundred to a few thousand times a plain write, because it
   builds and stores a change-log entry. The cost does not depend on how many items the
   container holds.
-- **A write costs more the deeper it is.** Each ancestor records its own entry, so a write 8
+- **A write costs more the deeper it is.** Each ancestor records a view of the entry, so a write 8
   levels down costs about 2.7 times a write at the root and one 32 levels down about 9 times.
 - **Some costs grow with the size of what is written**: storing a child, overwriting a large
   value and taking a snapshot all render the value into text, so they grow in proportion to its
@@ -90,8 +90,8 @@ Read these with the tables for your Python version below.
 | What you do | What the cost depends on | Measured |
 | :-- | :-- | :-- |
 | Write to a flat container | nothing: not the size of the container | 10 to 100,000 items: the same, within 10% |
-| Write at depth n | n: each ancestor records an entry | about 2 microseconds more per level; depth 32 is about 9 times depth 1 |
-| Store a tracked child | the depth of the receiving container (the cycle check) and the size of the child (its `repr` is recorded) | a 1-item child 64 levels down is about 8 times the cost at depth 1; a 1,000-item child costs about 50 to 75 microseconds |
+| Write at depth n | n: each ancestor records a view of the entry | about 2 microseconds more per level; depth 32 is about 9 times depth 1 |
+| Store a tracked child | the depth of the receiving container (each ancestor records a view) and the size of the child (its `repr` is recorded) | a 1-item child 64 levels down is about 8 times the cost at depth 1; a 1,000-item child costs about 50 to 75 microseconds |
 | Store a plain dict with `tracking_auto_convert=True` | the size of the dict: every inner dict or list becomes a tracked container | 1,000 items: about 0.6 ms |
 | Overwrite a large value | the size of the old and the new value: both are rendered | a 1,000-item list about 70 to 110 microseconds; 100,000 items about 7 to 11 ms |
 | `pop(0)` on a list | the length of the list, as for a plain list, on top of a fixed cost | the fixed cost is about 6 microseconds; at 100,000 items the tracked `pop(0)` is about twice a plain one |
@@ -105,9 +105,9 @@ Read these with the tables for your Python version below.
 
 Three things behind those rows are worth knowing.
 
-- **Each container on the path keeps its own entry.** After three writes to the leaf of a
-  4-level tree every one of the four containers holds four entries (the `init` entry and the
-  three writes), and they are different objects. Memory and write time both grow with depth.
+- **Each container on the path has the change in its history.** The container that was written
+  stores the entry, and every ancestor stores a light view of it with its own path, not a copy.
+  Memory and write time still grow with depth, but by a view per level.
 - **Storing a value renders it.** The entry's `value` is the `repr` of what was stored, cut at
   `pydatatracker.utils.changelog.MAX_RENDERED_LENGTH` (100,000 characters). Building the text
   takes time in proportion to the value even when the text is then cut.
@@ -116,7 +116,7 @@ Three things behind those rows are worth knowing.
 
 ## Python 3.12 figures
 
-Python 3.12.12 (CPython), Linux 7.0.14-28-pve, 12th Gen Intel(R) Core(TM) i7-12650H; minimum of 9 repeats per case.
+Python 3.12.12 (CPython), Linux, 12th Gen Intel(R) Core(TM) i7-12650H; minimum of 9 repeats per case.
 
 #### Reads
 
@@ -193,7 +193,7 @@ The recorded entry holds the child's `repr`, so every row grows with the child; 
 | 16 | 54.9 | 2.85 |
 | 64 | 153 | 7.95 |
 
-The cycle check looks at the parents of the receiving dict.
+Every ancestor of the receiving dict records a view of the entry, as for any write at that depth.
 
 #### Overwriting a large value
 
@@ -285,7 +285,7 @@ One write, setting an existing key, on a dict of that many items.
 
 ## Python 3.14 figures
 
-Python 3.14.10 (CPython), Linux 7.0.14-28-pve, 12th Gen Intel(R) Core(TM) i7-12650H; minimum of 9 repeats per case.
+Python 3.14.10 (CPython), Linux, 12th Gen Intel(R) Core(TM) i7-12650H; minimum of 9 repeats per case.
 
 #### Reads
 
@@ -362,7 +362,7 @@ The recorded entry holds the child's `repr`, so every row grows with the child; 
 | 16 | 52.9 | 2.64 |
 | 64 | 142 | 7.08 |
 
-The cycle check looks at the parents of the receiving dict.
+Every ancestor of the receiving dict records a view of the entry, as for any write at that depth.
 
 #### Overwriting a large value
 

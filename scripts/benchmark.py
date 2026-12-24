@@ -406,7 +406,8 @@ def storing_children() -> None:
         "Storing a one-item tracked child below the root",
         ["Depth of the receiving dict", "Tracked store (µs)", "Compared with depth 1"],
         depth_rows,
-        "The cycle check looks at the parents of the receiving dict.",
+        "Every ancestor of the receiving dict records a view of the entry, "
+        "as for any write at that depth.",
     )
 
 
@@ -692,7 +693,7 @@ def diagnostics() -> None:
         (
             "snapshots and stack",
             {"tracking_capture_snapshots": True, "tracking_capture_stack": True},
-            under_actor,
+            setting,
         ),
     ]
     sizes = (10, 1_000, 10_000)
@@ -747,7 +748,7 @@ def environment() -> str:
         pass
     return (
         f"Python {platform.python_version()} ({platform.python_implementation()}), "
-        f"{platform.system()} {platform.release()}, {cpu or 'unknown CPU'}; "
+        f"{platform.system()}, {cpu or 'unknown CPU'}; "
         f"minimum of {1 if QUICK else REPEATS} repeats per case"
         f"{' (quick run: counts divided by 20, figures are not meaningful)' if QUICK else ''}"
     )
