@@ -92,7 +92,10 @@ class _ChildLinkMixin(_Members):
                     journal.append((value, _TALLY, None))
                 return
         if journal is not None:
-            journal.append((value, entry["count"], None))
+            journal.append((value, entry["count"], entry["location"]))
+        if entry["count"] <= 0:
+            # Linked but not held until now (``tracking_parent=``): it sits here from now on.
+            entry["location"] = location
         entry["count"] += 1
 
     def _tracking_block_store(self, value: "TrackBase", location: Any) -> None:
@@ -189,7 +192,8 @@ class _ChildLinkMixin(_Members):
     def _tracking_undo_journal(self, journal: "list[tuple[Any, Any, Any]]") -> None:
         """Put back the links and counts a failed call made, newest first.
 
-        A count record gives back one occurrence. A link record unlinks the child once
+        A count record gives back one occurrence, and the location a child attached with
+        ``tracking_parent=`` had before its first store. A link record unlinks the child once
         no occurrence is left and restores the lock state it had before the link. A
         child that was already linked before the call stays linked.
 
@@ -199,7 +203,7 @@ class _ChildLinkMixin(_Members):
         """
         children = self._tracking_child_tracked_items
         restore: list[tuple[Any, bool]] = []
-        for child, previous, was_locked in reversed(journal):
+        for child, previous, before in reversed(journal):
             if previous is _TALLY:
                 tally = self._tracking_unlinked_counts
                 left = tally.get(id(child), 0) - 1
@@ -220,9 +224,11 @@ class _ChildLinkMixin(_Members):
                 continue
             if previous is not None:
                 entry["count"] -= 1
+                if entry["count"] <= 0:
+                    entry["location"] = before
             elif entry["count"] <= 0:
                 self._tracking_remove_child_tracked_item(child, scan=False)
-                restore.append((child, was_locked))
+                restore.append((child, before))
         for child, was_locked in restore:
             if child._tracking_locked != was_locked:
                 if was_locked:
@@ -344,7 +350,8 @@ class _ChildLinkMixin(_Members):
         """
         entry = self._tracking_child_tracked_items.get(trackable_item._tracking_uuid)
         if entry is not None:
-            entry["location"] = location
+            if entry["count"] <= 0:  # a child held here keeps the location of its first store
+                entry["location"] = location
         else:
             journal = _call_journal(self)
             if journal is not None:

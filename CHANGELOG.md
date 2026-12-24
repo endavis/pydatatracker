@@ -235,6 +235,8 @@ declared field named `lock`, `unlock`, `last_change` or `changes_since`.
 
 ### Fixed
 
+- A child attached with `tracking_parent=` and then stored in a `TrackedDict` or `TrackedAttr` now
+  forwards its changes with the key or attribute that holds it, not with `tracking_location` (#262).
 - A mutation-testing run limits the memory of each of its processes, so a mutant that allocates
   without end no longer takes down the machine (#258).
 - The mutation-testing run starts again, and a pull-request check now runs its first steps (#256).
