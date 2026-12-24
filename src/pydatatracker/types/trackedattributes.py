@@ -40,7 +40,8 @@ Classes:
 
 # Standard Library
 import contextlib
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from functools import partial
 from typing import Any, ClassVar
 
 # 3rd Party
@@ -48,9 +49,9 @@ from typing import Any, ClassVar
 from ..types._trackbase import (
     _TREE_MISSING,
     TrackBase,
+    _run_lock_notifications,
     _TrackingKind,
     _TreeLockHold,
-    track_changes,
 )
 
 _NOT_SET = object()
@@ -397,14 +398,13 @@ class TrackedAttr(TrackBase):
         """
         return self._tracking_original_values.get(attribute_name, None)
 
-    @track_changes
     def _tracking_lock_attribute(self, attribute_name: str) -> None:
         """Lock a specified attribute to prevent modifications.
 
         This method adds the given attribute name to the list of locked attributes,
         ensuring that its value cannot be changed until it is unlocked. If the
-        attribute is trackable, it also invokes the lock method on the attribute,
-        maintaining the integrity of the tracking system.
+        attribute is trackable, it also locks the attribute's value. Every flag is
+        set before any observer runs; observer failures are raised afterwards.
 
         Args:
             attribute_name: The name of the attribute to be locked.
@@ -413,19 +413,41 @@ class TrackedAttr(TrackBase):
             None
 
         """
+        with _TreeLockHold(self):
+            pending = self._tracking_lock_attribute_flags(attribute_name, set())
+            _run_lock_notifications(pending, "lock()")
+
+    def _tracking_lock_attribute_flags(
+        self, attribute_name: str, seen: set[int]
+    ) -> list[Callable[[], None]]:
+        """Set the flags for one attribute and its value; run no user code.
+
+        Args:
+            attribute_name: The name of the attribute to lock.
+            seen: ids of nodes already visited.
+
+        Returns:
+            The pending change-entry notifications.
+
+        """
         if not hasattr(self, attribute_name):
-            return
+            return []
 
         self._tracking_locked_attributes.add(attribute_name)
+        pending: list[Callable[[], None]] = []
         value = getattr(self, attribute_name)
         if self._tracking_is_trackable(value):
-            value.lock()
-
-        self._tracking_context["action"] = "lock"
-        self._tracking_context["attribute_name"] = attribute_name
-        self._tracking_context["attribute_locked"] = self._tracking_is_locked_attribute(
-            attribute_name
+            pending.extend(value._tracking_lock_flags(seen))
+        pending.append(
+            partial(
+                self._tracking_create_change_locked,
+                action="lock",
+                method="_tracking_lock_attribute",
+                attribute_name=attribute_name,
+                attribute_locked=self._tracking_is_locked_attribute(attribute_name),
+            )
         )
+        return pending
 
     # Equivalent mutants (#180): Default unused: every caller passes an explicit name.
     def _tracking_unlock_attribute(self, attribute_name: str = "") -> None:  # pragma: no mutate
@@ -433,8 +455,7 @@ class TrackedAttr(TrackBase):
 
         This method removes the given attribute name from the list of locked
         attributes, enabling changes to be made to its value. If the attribute is
-        trackable, it also invokes the unlock method on the attribute, ensuring
-        that the attribute can be modified.
+        trackable, it also unlocks the attribute's value.
 
         Args:
             attribute_name: The name of the attribute to be unlocked.
@@ -444,23 +465,39 @@ class TrackedAttr(TrackBase):
 
         """
         with _TreeLockHold(self):
-            if attribute_name in self._tracking_locked_attributes:
-                self._tracking_locked_attributes.discard(attribute_name)
-                if hasattr(self, attribute_name):
-                    value = getattr(self, attribute_name)
-                    if (
-                        self._tracking_is_trackable(value)
-                        and not value._tracking_any_parent_locks()
-                    ):
-                        value.unlock()
+            pending = self._tracking_unlock_attribute_flags(attribute_name, set())
+            _run_lock_notifications(pending, "unlock()")
 
-                self._tracking_create_change_locked(
+    def _tracking_unlock_attribute_flags(
+        self, attribute_name: str, seen: set[int]
+    ) -> list[Callable[[], None]]:
+        """Clear the flags for one attribute and its value; run no user code.
+
+        Args:
+            attribute_name: The name of the attribute to unlock.
+            seen: ids of nodes already visited.
+
+        Returns:
+            The pending change-entry notifications.
+
+        """
+        pending: list[Callable[[], None]] = []
+        if attribute_name in self._tracking_locked_attributes:
+            self._tracking_locked_attributes.discard(attribute_name)
+            if hasattr(self, attribute_name):
+                value = getattr(self, attribute_name)
+                if self._tracking_is_trackable(value) and not value._tracking_any_parent_locks():
+                    pending.extend(value._tracking_unlock_flags(seen))
+            pending.append(
+                partial(
+                    self._tracking_create_change_locked,
                     action="unlock",
                     attribute_name=attribute_name,
                     attribute_locked=self._tracking_is_locked_attribute(attribute_name),
                 )
+            )
+        return pending
 
-    @track_changes
     def lock(self, attribute_name: str = "") -> None:
         """Lock specified attributes to prevent modifications.
 
@@ -468,8 +505,8 @@ class TrackedAttr(TrackBase):
         preventing changes to their values. A locked object raises
         ``RuntimeError`` on assignment to any monitored attribute, including one
         added to monitoring after the lock. Locking is not counted: one
-        ``unlock`` undoes any number of ``lock`` calls. It updates the tracking context
-        to reflect the locking action, ensuring that data integrity is maintained.
+        ``unlock`` undoes any number of ``lock`` calls. Every flag in the tree is
+        set and every entry recorded before an observer failure is raised.
 
         Args:
             attribute_name: The name of the attribute to be locked.
@@ -482,19 +519,35 @@ class TrackedAttr(TrackBase):
         if attribute_name:
             self._tracking_lock_attribute(attribute_name)
         else:
-            for attribute in self._tracking_attributes_to_monitor:
-                self._tracking_lock_attribute(attribute)
-            self._tracking_locked = True
+            with _TreeLockHold(self):
+                _run_lock_notifications(self._tracking_lock_flags(set()), "lock()")
 
-            # self.tracking_create_change(action='lock')
-            self._tracking_context["action"] = "lock"
+    def _tracking_lock_flags(self, seen: set[int]) -> list[Callable[[], None]]:
+        """Set the whole-object flags; run no user code.
+
+        Args:
+            seen: ids of nodes already visited.
+
+        Returns:
+            The pending change-entry notifications, children first and this object last.
+
+        """
+        if id(self) in seen:
+            return []
+        seen.add(id(self))
+        pending: list[Callable[[], None]] = []
+        for attribute in self._tracking_attributes_to_monitor:
+            pending.extend(self._tracking_lock_attribute_flags(attribute, seen))
+        self._tracking_locked = True
+        pending.append(partial(self._tracking_create_change_locked, action="lock", method="lock"))
+        return pending
 
     def unlock(self, attribute_name: str = "") -> None:
         """Unlock specified attributes to allow modifications.
 
         This method unlocks the given attribute or all monitored attributes,
-        enabling changes to their values. It updates the tracking context
-        to reflect the unlocking action, ensuring that data integrity is maintained.
+        enabling changes to their values. Every flag is cleared before any
+        observer failure is raised.
 
         Args:
             attribute_name: The name of the attribute to be unlocked.
@@ -504,15 +557,31 @@ class TrackedAttr(TrackBase):
             None
 
         """
-        with _TreeLockHold(self):
-            if attribute_name:
-                self._tracking_unlock_attribute(attribute_name)
-            else:
-                self._tracking_locked = False
-                for attribute in self._tracking_attributes_to_monitor:
-                    self._tracking_unlock_attribute(attribute)
+        if attribute_name:
+            self._tracking_unlock_attribute(attribute_name)
+        else:
+            with _TreeLockHold(self):
+                _run_lock_notifications(self._tracking_unlock_flags(set()), "unlock()")
 
-                self._tracking_create_change_locked(action="unlock")
+    def _tracking_unlock_flags(self, seen: set[int]) -> list[Callable[[], None]]:
+        """Clear the whole-object flags; run no user code.
+
+        Args:
+            seen: ids of nodes already visited.
+
+        Returns:
+            The pending change-entry notifications, children first and this object last.
+
+        """
+        if id(self) in seen:
+            return []
+        seen.add(id(self))
+        self._tracking_locked = False
+        pending: list[Callable[[], None]] = []
+        for attribute in self._tracking_attributes_to_monitor:
+            pending.extend(self._tracking_unlock_attribute_flags(attribute, seen))
+        pending.append(partial(self._tracking_create_change_locked, action="unlock"))
+        return pending
 
     def __setattr__(self, attribute_name: str, value: Any) -> None:
         """Set the value of the specified attribute.

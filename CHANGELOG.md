@@ -24,6 +24,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Assigning a monitored attribute again after a `del` now records an `update` and keeps its
   original value instead of replacing it (#192).
 - `unlock()` now clears the lock of an attribute that is unset, so it can be assigned again (#192).
+- `lock()` and `unlock()` now finish the whole tree before re-raising observer failures (#193).
+  Previously the first observer that raised left the rest of the tree writable and the parent
+  without its `lock` entry. Every flag is now set first, every entry is recorded, and then the
+  failure is raised: the exception itself when one observer failed, an `ExceptionGroup` when
+  several did. `TrackedAttr` follows the same order.
+- A child shared by two parents is now locked and logged once by `lock()` and `unlock()`, not
+  twice (#193).
+- `TrackedAttr` entries recorded during `lock()` now carry `locked=True`, because the object is
+  flagged locked before its entries are written (#193).
 
 ## [0.2.1] - 2026-12-16
 
