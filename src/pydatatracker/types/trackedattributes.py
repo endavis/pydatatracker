@@ -39,7 +39,6 @@ Classes:
 """
 
 # Standard Library
-import contextlib
 from collections.abc import Callable, Iterator
 from functools import partial
 from typing import Any, ClassVar
@@ -50,7 +49,9 @@ from ..types._trackbase import (
     _SCALAR_TYPES,
     _TREE_MISSING,
     TrackBase,
+    _call_context,
     _run_lock_notifications,
+    _run_tracked,
     _TrackingKind,
     _TreeLockHold,
 )
@@ -289,17 +290,22 @@ class TrackedAttr(TrackBase):
     def _tracking_start_monitoring(self, attribute_name: str, value: Any) -> None:
         """Convert a monitored attribute's value, store it and log ``start monitoring``.
 
+        Runs as a tracked call: the change is described in the call's context and
+        recorded, and observers are notified, once the call's state is final.
+
         Args:
             attribute_name: The monitored attribute name.
             value: The raw value; it is recorded unconverted in the change log.
 
         """
+        ctx = _call_context(self)
         converted = self._tracking_convert_value(value, attribute_name)
         self._tracking_link_stored_value(converted, attribute_name)
         super().__setattr__(attribute_name, converted)
         self._tracking_recount_child(converted)
         self._tracking_original_values[attribute_name] = converted
-        self._tracking_create_change_locked(
+        ctx.update(
+            method=None,  # the entry carries no method
             action="start monitoring",
             location=f"{attribute_name}",
             value=value,
@@ -330,7 +336,12 @@ class TrackedAttr(TrackBase):
                 return
             if hasattr(self, attribute_name):
                 self._tracking_attributes_to_monitor.append(attribute_name)
-                self._tracking_start_monitoring(attribute_name, getattr(self, attribute_name))
+                _run_tracked(
+                    self,
+                    TrackedAttr._tracking_start_monitoring,
+                    (attribute_name, getattr(self, attribute_name)),
+                    {},
+                )
                 return
             if attribute_name in self._tracking_declared_fields:
                 return
@@ -348,8 +359,12 @@ class TrackedAttr(TrackBase):
         method that triggered the change and the state of the attribute before and
         after the change.
 
-        The same object or same-type values whose equality returns True are unchanged.
-        A type change, non-boolean equality or failed comparison records an update.
+        The same object or same-type values whose equality returns True are unchanged:
+        the call records nothing (see ``_same_value``; the new object is stored all the
+        same). A type change, non-boolean equality or failed comparison records an update.
+
+        Fills the running call's context; ``_run_tracked`` builds, records and delivers
+        the entry.
 
         Args:
             method: The name of the method that triggered the attribute change.
@@ -361,6 +376,7 @@ class TrackedAttr(TrackBase):
             None
 
         """
+        ctx = _call_context(self)
         if original_value is _NOT_SET:
             if attribute_name not in self._tracking_deleted_attributes:
                 self._tracking_original_values.setdefault(attribute_name, new_value)
@@ -369,7 +385,7 @@ class TrackedAttr(TrackBase):
             # Assigned again after a delete: the first original value survives and
             # the assignment is always an ordinary update (nothing was held, so
             # ``data_pre_change`` is None and no equality shortcut applies).
-            self._tracking_create_change_locked(
+            ctx.update(
                 action="update",
                 method=method,
                 location=f"{attribute_name}",
@@ -379,24 +395,15 @@ class TrackedAttr(TrackBase):
                 data_post_change=getattr(self, attribute_name),
             )
             return
-        if original_value is new_value:
-            return
-        if type(original_value) is type(new_value):
-            with contextlib.suppress(Exception):
-                equal = original_value == new_value
-                if isinstance(equal, bool) and equal:
-                    return
-        extra = {
-            "data_pre_change": original_value,
-            "data_post_change": getattr(self, attribute_name),
-        }
-        self._tracking_create_change_locked(
+        ctx.update(
+            _replaces=[(original_value, new_value)],
             action="update",
             method=method,
             location=f"{attribute_name}",
             value=new_value,
             attribute_locked=self._tracking_is_locked_attribute(attribute_name),
-            **extra,
+            data_pre_change=original_value,
+            data_post_change=getattr(self, attribute_name),
         )
 
     def _tracking_convert_all_values(self) -> None:
@@ -495,7 +502,7 @@ class TrackedAttr(TrackBase):
         with _TreeLockHold(self):
             self._tracking_require_monitored(attribute_name, "lock")
             pending = self._tracking_lock_attribute_flags(attribute_name, set())
-            _run_lock_notifications(pending, "lock()")
+            _run_lock_notifications(self, pending, "lock()")
 
     def _tracking_lock_attribute_flags(
         self, attribute_name: str, seen: set[int]
@@ -544,7 +551,7 @@ class TrackedAttr(TrackBase):
         with _TreeLockHold(self):
             self._tracking_require_monitored(attribute_name, "unlock")
             pending = self._tracking_unlock_attribute_flags(attribute_name, set())
-            _run_lock_notifications(pending, "unlock()")
+            _run_lock_notifications(self, pending, "unlock()")
 
     def _tracking_unlock_attribute_flags(
         self, attribute_name: str, seen: set[int]
@@ -606,7 +613,7 @@ class TrackedAttr(TrackBase):
             self._tracking_lock_attribute(attribute_name)
         else:
             with _TreeLockHold(self):
-                _run_lock_notifications(self._tracking_lock_flags(set()), "lock()")
+                _run_lock_notifications(self, self._tracking_lock_flags(set()), "lock()")
 
     def _tracking_lock_flags(self, seen: set[int]) -> list[Callable[[], None]]:
         """Set the whole-object flags; run no user code.
@@ -722,12 +729,22 @@ class TrackedAttr(TrackBase):
             return
         self._tracking_premerge((value,), {})
         with _TreeLockHold(self):
-            self._tracking_setattr_locked(attribute_name, value, monitored)
+            _run_tracked(
+                self,
+                TrackedAttr._tracking_setattr_locked,
+                (attribute_name, value, monitored),
+                {},
+            )
 
     def _tracking_setattr_locked(
         self, attribute_name: str, value: Any, monitored: list[str]
     ) -> None:
-        """Run ``__setattr__`` for an initialised object with the tree lock held.
+        """Run ``__setattr__`` for an initialised object as a tracked call.
+
+        The tree lock is held and the call's context is filled here; ``_run_tracked``
+        records and delivers the entry. A first assignment of a declared field, or of
+        a name that was only registered for monitoring, records no entry or a
+        ``start monitoring`` entry, as before.
 
         Args:
             attribute_name: The name of the attribute to set.
@@ -778,11 +795,15 @@ class TrackedAttr(TrackBase):
         """Delete an attribute, releasing a monitored attribute's child.
 
         A deleted monitored child is unlinked (or relocated when the same object is
-        still held under another monitored attribute). No change entry is recorded
-        and no lock check is made.
+        still held under another monitored attribute), then a ``remove`` entry is
+        recorded and delivered. A monitored name is refused with ``RuntimeError`` while
+        it, or the whole object, is locked; an unmonitored name is deleted plainly.
 
         Args:
             attribute_name: The name of the attribute to delete.
+
+        Raises:
+            RuntimeError: If a monitored attribute is locked, or the whole object is.
 
         """
         monitored = self.__dict__.get("_tracking_attributes_to_monitor")
@@ -790,24 +811,35 @@ class TrackedAttr(TrackBase):
             object.__delattr__(self, attribute_name)
             return
         with _TreeLockHold(self):
-            if self._tracking_is_locked_attribute(attribute_name) or self._tracking_locked:
-                raise RuntimeError(
-                    f"{self.__class__.__name__}.{attribute_name} is locked and cannot be modified."
-                )
-            old_value = self.__dict__.get(attribute_name)
-            object.__delattr__(self, attribute_name)
-            self._tracking_deleted_attributes.add(attribute_name)
-            try:
-                self._tracking_create_change_locked(
-                    action="remove",
-                    method="__delattr__",
-                    location=f"{attribute_name}",
-                    value=old_value,
-                    attribute_locked=False,
-                    data_pre_change=old_value,
-                )
-            finally:
-                self._tracking_release_child(old_value)
+            _run_tracked(self, TrackedAttr._tracking_delattr_locked, (attribute_name,), {})
+
+    def _tracking_delattr_locked(self, attribute_name: str) -> None:
+        """Delete a monitored attribute as a tracked call; the tree lock is held.
+
+        Args:
+            attribute_name: The monitored attribute to delete.
+
+        Raises:
+            RuntimeError: If the attribute, or the whole object, is locked.
+
+        """
+        ctx = _call_context(self)
+        if self._tracking_is_locked_attribute(attribute_name) or self._tracking_locked:
+            raise RuntimeError(
+                f"{self.__class__.__name__}.{attribute_name} is locked and cannot be modified."
+            )
+        old_value = self.__dict__.get(attribute_name)
+        object.__delattr__(self, attribute_name)
+        self._tracking_deleted_attributes.add(attribute_name)
+        self._tracking_release_child(old_value)
+        ctx.update(
+            action="remove",
+            method="__delattr__",
+            location=f"{attribute_name}",
+            value=old_value,
+            attribute_locked=False,
+            data_pre_change=old_value,
+        )
 
     def _tracking_known_uuids_tree(
         self, level: int = 0, emptybar: dict[int, bool] | None = None, attribute_name: str = ""

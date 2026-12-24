@@ -253,6 +253,10 @@ class TrackedDict(TrackBase, dict):
             >>> tracked['a'] = 1  # Addition is tracked
             >>> tracked['a'] = 2  # Update is tracked
 
+        Setting an existing key to the same object, or an equal value of the same type,
+        records nothing. The new object is stored all the same: an equal but distinct
+        tracked child replaces the old one, which stops forwarding.
+
         """
         ctx = _call_context(self)
         action = "update" if key in self else "add"
@@ -266,6 +270,8 @@ class TrackedDict(TrackBase, dict):
         if old_item is not None and old_item is not value:
             ctx.setdefault("removed_items", []).append(old_item)
 
+        if action == "update":
+            ctx["_replaces"] = [(old_item, value)]
         ctx["action"] = action
         ctx["value"] = value
         ctx["location"] = key
@@ -368,12 +374,18 @@ class TrackedDict(TrackBase, dict):
             >>> tracked.update({'b': 2})  # Updates with new key-value pair
             >>> tracked.update(a=3)  # Updates existing key-value pair
 
+        An update that adds no key and replaces every existing value with the same
+        object, or an equal value of the same type, records nothing; an empty update
+        is one. The new objects are stored all the same.
+
         """
         ctx = _call_context(self)
         if len(args) > 1:
             raise TypeError(f"update expected at most 1 argument, got {len(args)}")
         removed_items: list[Hashable] = []
         replaced: list[Any] = []
+        pairs: list[tuple[Any, Any]] = []
+        all_existing = True
         transformed_data: dict[Hashable, Any] = {}
         incoming = dict(*args, **kwargs)
         converted_values = self._tracking_store_items(
@@ -383,13 +395,18 @@ class TrackedDict(TrackBase, dict):
             if key in self:
                 old = dict.__getitem__(self, key)
                 replaced.append(old)
+                pairs.append((old, converted))
                 if old is not converted:
                     removed_items.append(old)
+            else:
+                all_existing = False
             transformed_data[key] = converted
         super().update(transformed_data)
         for old in replaced:
             self._tracking_release_child(old)
 
+        if all_existing:
+            ctx["_replaces"] = pairs
         ctx["action"] = "update"
         ctx["removed_items"] = removed_items
         ctx["value"] = transformed_data
@@ -419,6 +436,9 @@ class TrackedDict(TrackBase, dict):
             >>> value = tracked.setdefault('b', 2)  # Sets default and tracks
             >>> value = tracked.setdefault('a', 3)  # Returns existing value
 
+        A key that is already present, or that a ``_tracking_convert_item`` hook stored
+        itself, records nothing.
+
         """
         ctx = _call_context(self)
         original_default = default
@@ -431,6 +451,7 @@ class TrackedDict(TrackBase, dict):
         default = super().setdefault(key, default)
         if hook_set_key:
             self._tracking_release_child(converted_default)
+            return default  # the hook stored the key: nothing was set here, records nothing
 
         ctx["action"] = "update"
         ctx["location"] = key

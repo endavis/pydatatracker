@@ -228,7 +228,6 @@ def _count(tracked: TrackedList | TrackedDict) -> int:
         ([1, 2, 3], [4], "3"),
         ([1, 2, 3], [4, 5, 6], "3,4,5"),
         ([], [7], "0"),
-        ([], [], ""),
     ],
 )
 def test_tracked_list_extend_location_matches_new_indexes(
@@ -447,8 +446,8 @@ def _two_children() -> TrackedList:
     return TrackedList([{"a": 1}, {"b": 2}], tracking_auto_convert=True)
 
 
-def _assert_child_location(tracked: TrackedList, index: int, key: str) -> None:
-    tracked[index][key] = 99
+def _assert_child_location(tracked: TrackedList, index: int, key: str, value: int = 99) -> None:
+    tracked[index][key] = value
     change = _latest_change(tracked)
     assert change.extra["action"] == "update"
     assert change.extra["location"] == f"{index}:{key}"
@@ -504,8 +503,8 @@ def test_slice_assignment_changing_length_shifts_child_locations() -> None:
     _assert_child_location(tracked, 5, "a")
     _assert_child_location(tracked, 6, "b")
     tracked[0:5] = [0]
-    _assert_child_location(tracked, 1, "a")
-    _assert_child_location(tracked, 2, "b")
+    _assert_child_location(tracked, 1, "a", 100)  # 99 again would be no change
+    _assert_child_location(tracked, 2, "b", 100)
 
 
 def test_reindex_does_not_resurrect_removed_child() -> None:

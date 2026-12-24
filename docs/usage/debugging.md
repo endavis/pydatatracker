@@ -166,7 +166,8 @@ blocks other threads mutating it.
 - `HttpExporter` makes a blocking `post` per event, `S3Exporter` a `put_object` per event and
   `KafkaExporter` a `producer.send` per event.
 - An exception from an observer or exporter is raised from the mutation call, after the write is
-  committed and every other observer has run (see
+  committed and every other observer has run, including the observers of changes an observer made
+  to the same tree (see
   [Observers](basics.md#observers)). A network error in an exporter raises from `d["a"] = 1`
   even though the write happened.
 

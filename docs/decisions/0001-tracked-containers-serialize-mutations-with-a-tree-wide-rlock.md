@@ -12,7 +12,7 @@ tags:
 
 ## Status
 
-Accepted. Amended 2026-11-05 by [ADR-0003](0003-linking-a-tracked-container-merges-tree-locks.md) (#67): linking a tracked container into another tree merges the two trees onto one lock. Amended by #212: the per-call context is local to the call. Amended by #225: the lock is held by a shared group that merges with one pointer, and unlinking never gives a container a new lock.
+Accepted. Amended 2026-11-05 by [ADR-0003](0003-linking-a-tracked-container-merges-tree-locks.md) (#67): linking a tracked container into another tree merges the two trees onto one lock. Amended by #212: the per-call context is local to the call. Amended by #220: every mutator, `TrackedAttr` assignment and deletion included, runs through one pipeline that decides whether anything changed, records the entry and notifies once the call's own state is final. Amended by #225: the lock is held by a shared group that merges with one pointer, and unlinking never gives a container a new lock.
 
 ## Decision
 
@@ -33,7 +33,7 @@ Three options were considered.
 ## Consequences
 
 - Concurrent mutation of one tree is serialised; separate trees run in parallel.
-- Observers run with the lock held. An observer that mutates another tree while another thread does the reverse can deadlock, and so can a bounded sync queue behind `async_queue_observer`.
+- Observers run with the lock held, after the call has stored its values and recorded its entry; a change an observer makes to the same tree is delivered after the observers already notified, in the order the changes happened. An observer that mutates another tree while another thread does the reverse can deadlock, and so can a bounded sync queue behind `async_queue_observer`.
 - Re-parenting a container while another thread uses it is unsupported for concurrent use. A container linked into two trees merges their locks, see [ADR-0003](0003-linking-a-tracked-container-merges-tree-locks.md).
 - Each mutation pays for an uncontended RLock acquire; the figures are in the PR for #65.
 
@@ -41,4 +41,4 @@ Three options were considered.
 
 - [Threading model](../usage/threading.md)
 
-Issues: #65, #212, #225.
+Issues: #65, #212, #220, #225.
