@@ -3,6 +3,7 @@
 import datetime
 import os
 import re
+import sys
 import types
 from pathlib import Path
 from typing import Any
@@ -230,6 +231,23 @@ def test_format_detailed_stack_truncation() -> None:
 # --- caller-based actor and stack ---
 
 
+@pytest.fixture
+def skip_mutmut_frames(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Skip the frames of mutmut's wrappers, which stand between the package and its caller.
+
+    A mutation run wraps every function of the package. In a normal run the wrapper module is
+    not loaded and this does nothing.
+    """
+    wrapper = getattr(sys.modules.get("mutmut.mutation.trampoline"), "__file__", None)
+    if wrapper is None:
+        return
+    is_package_file = changelog._is_package_file
+    monkeypatch.setattr(
+        changelog, "_is_package_file", lambda name: name == wrapper or is_package_file(name)
+    )
+    monkeypatch.setattr(changelog, "_IGNORE_IN_STACK", [wrapper])
+
+
 def _mutate_from_named_function() -> ChangeLogEntry:
     d = TrackedDict(tracking_capture_stack=True)
     d["status"] = "ready"
@@ -238,6 +256,7 @@ def _mutate_from_named_function() -> ChangeLogEntry:
     return entry
 
 
+@pytest.mark.usefixtures("skip_mutmut_frames")
 def test_actor_and_stack_are_the_caller_not_the_package() -> None:
     entry = _mutate_from_named_function()
     assert "_mutate_from_named_function" in entry.actor
@@ -260,6 +279,7 @@ def test_stack_limit_counts_caller_frames_only() -> None:
     assert len(entry.stack) == 25
 
 
+@pytest.mark.usefixtures("skip_mutmut_frames")
 def test_file_with_package_name_in_path_is_not_skipped(tmp_path: Path) -> None:
     folder = tmp_path / "pydatatracker" / "src" / "pydatatracker"
     folder.mkdir(parents=True)
@@ -277,6 +297,7 @@ def test_file_with_package_name_in_path_is_not_skipped(tmp_path: Path) -> None:
     assert "in business" in entry.actor
 
 
+@pytest.mark.usefixtures("skip_mutmut_frames")
 def test_all_frames_in_package_falls_back_to_unfiltered(monkeypatch: pytest.MonkeyPatch) -> None:
     entry = ChangeLogEntry("u", capture_stack=False, actor="x")
     monkeypatch.setattr(changelog, "_is_package_file", lambda _name: True)

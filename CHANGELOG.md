@@ -235,6 +235,7 @@ declared field named `lock`, `unlock`, `last_change` or `changes_since`.
 
 ### Fixed
 
+- The mutation-testing run starts again, and a pull-request check now runs its first steps (#256).
 - The documented examples now run in the tests (`tests/package/test_doc_examples.py`) and are correct: the
   first usage example, the sort entry's `value`, the JSON observer, the telemetry observer (which needs
   `prometheus_client`, installed separately) and the benchmark commands. `tracking_changes_since`
