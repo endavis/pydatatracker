@@ -67,6 +67,22 @@ Issues = "https://github.com/endavis/pydatatracker/issues"
 [tool.hatch.build.targets.wheel]
 packages = ["src/pydatatracker"]
 
+# Without an include list the sdist ships everything git tracks, development tooling
+# included. Upstream template issue: endavis/pyproject-template#1525. The generated
+# src/pydatatracker/_version.py is git-ignored; hatch-vcs adds it to the sdist itself.
+[tool.hatch.build.targets.sdist]
+include = [
+    "/src/pydatatracker",
+    "/tests",
+    "/docs",
+    "/LICENSE",
+    "/README.md",
+    "/CHANGELOG.md",
+    "/pyproject.toml",
+]
+# Template-owned tests exercise tooling the sdist does not ship.
+exclude = ["/tests/template"]
+
 [tool.hatch.version]
 source = "vcs"
 tag-pattern = "^(?:v|d)(?P<version>.+)$"
