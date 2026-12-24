@@ -412,6 +412,7 @@ _ODD_KEYS: list[Any] = [
     None,
     "text",
     7,
+    10**5000,  # more digits than Python converts to text by default
     2.5,
     True,
 ]

@@ -82,7 +82,7 @@ An entry matches when its `path` starts with one of the given paths. From a JSON
 
 ## Serialised form
 
-`to_dict()` always gives something `json.dumps(..., allow_nan=False)` accepts. A path element that is `None`, a `bool`, an `int`, a `str` or a finite `float` stays as it is. Any other key (`bytes`, `date`, `frozenset`, `tuple`, `Decimal`, `nan`, a subclass of a plain type, any object) becomes `{"type": "<type name>", "repr": "<bounded repr>"}`, and a `repr` that raises gives a placeholder. `extra["location"]` is converted the same way. Two keys of one type with the same `repr` cannot be told apart in the output.
+`to_dict()` always gives something `json.dumps(..., allow_nan=False)` accepts. A path element that is `None`, a `bool`, an `int`, a `str` or a finite `float` stays as it is. Any other key (`bytes`, `date`, `frozenset`, `tuple`, `Decimal`, `nan`, an `int` with more digits than Python converts to text, a subclass of a plain type, any object) becomes `{"type": "<type name>", "repr": "<bounded repr>"}`, and a `repr` that raises gives a placeholder. `extra["location"]` is converted the same way. Two keys of one type with the same `repr` cannot be told apart in the output.
 
 ## Not yet in place
 

@@ -115,7 +115,8 @@ def json_safe_key(key: Any) -> Any:
     ``None``, ``bool``, ``int``, ``str`` and finite ``float`` pass through unchanged, so
     ``1``, ``1.0``, ``True`` and ``"1"`` stay four different values in the output. Any other
     key, and a subclass of those types, becomes ``{"type": <type name>, "repr": <bounded
-    repr>}``; a ``repr`` that raises gives the placeholder of ``safe_repr``.
+    repr>}``; a ``repr`` that raises gives the placeholder of ``safe_repr``. So does an
+    ``int`` with more digits than Python converts to text (``sys.get_int_max_str_digits``).
 
     Args:
         key: A key, index or name as held by a container.
@@ -125,10 +126,17 @@ def json_safe_key(key: Any) -> Any:
 
     """
     kind = type(key)
-    if kind in (str, int, bool) or key is None:
+    if kind in (str, bool) or key is None:
         return key
     if kind is float and key - key == 0:  # finite: nan and inf give nan
         return key
+    if kind is int:
+        try:
+            str(key)
+        except ValueError:  # more digits than Python (and so ``json``) converts to text
+            pass
+        else:
+            return key
     return {"type": kind.__name__, "repr": bound_text(safe_repr(key))[0]}
 
 
