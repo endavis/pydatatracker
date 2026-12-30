@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-30
+
 ### Added
 
 - `TrackedAttr.tracking_lock_exempt`: declared fields that a whole-object `tracking_lock()` leaves
