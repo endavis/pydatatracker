@@ -61,6 +61,7 @@ from ..types._trackbase import (
     _TrackingKind,
     _TreeLockHold,
 )
+from . import _locks
 
 _NOT_SET = object()
 
@@ -110,6 +111,8 @@ class TrackedAttr(TrackBase):
     _tracking_declared_fields: ClassVar[tuple[str, ...]] = ()
     tracking_lock_exempt: ClassVar[tuple[str, ...]] = ()
     _tracking_lock_exempt_fields: ClassVar[frozenset[str]] = frozenset()
+    # False once a class replaces a conversion hook: a scalar write then takes the full path.
+    _tracking_plain_conversion: ClassVar[bool] = True
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         """Compute the declared monitored fields for a subclass.
@@ -136,6 +139,10 @@ class TrackedAttr(TrackBase):
                 f"its declared tracking_fields."
             )
         cls._tracking_lock_exempt_fields = frozenset(exempt)
+        cls._tracking_plain_conversion = (
+            cls._tracking_convert_value is TrackBase._tracking_convert_value
+            and cls._tracking_convert_to_trackable is TrackBase._tracking_convert_to_trackable
+        )
         if cls.__dict__.get("tracking_fields") and "tracking_record_init" not in cls.__dict__:
             cls.tracking_record_init = False
             cls._tracking_record_init = False
@@ -1011,14 +1018,39 @@ class TrackedAttr(TrackBase):
         ):
             object.__setattr__(self, attribute_name, value)
             return
-        self._tracking_premerge((value,), {})
-        with _TreeLockHold(self):
+        scalar = value.__class__ in _SCALAR_TYPES
+        if not scalar:
+            self._tracking_premerge((value,), {})
+        held = _locks._acquire_node_lock(self)
+        try:
+            if (
+                scalar
+                and attribute_name not in monitored
+                and self._tracking_plain_conversion
+                and not hasattr(type(self), attribute_name)
+            ):
+                # First assignment of a declared scalar: nothing to record, convert or link.
+                if (
+                    self._tracking_locked or self._tracking_locked_attributes
+                ) and self._tracking_refuses_write(attribute_name):
+                    raise RuntimeError(
+                        f"{self.__class__.__name__}.{attribute_name} is locked "
+                        "and cannot be modified."
+                    )
+                object.__setattr__(self, attribute_name, value)
+                monitored.append(attribute_name)
+                self._tracking_original_values[attribute_name] = value
+                return
             _run_tracked(
                 self,
                 TrackedAttr._tracking_setattr_locked,
                 (attribute_name, value, monitored),
                 {},
             )
+        finally:
+            held.release()
+            if _locks._deferred_total:
+                _locks._settle_links()
 
     def _tracking_setattr_locked(
         self, attribute_name: str, value: Any, monitored: list[str]
@@ -1048,12 +1080,23 @@ class TrackedAttr(TrackBase):
             self._tracking_start_declared_field(attribute_name, value)
             return
 
-        if self._tracking_refuses_write(attribute_name):
+        if (
+            self._tracking_locked or self._tracking_locked_attributes
+        ) and self._tracking_refuses_write(attribute_name):
             raise RuntimeError(
                 f"{self.__class__.__name__}.{attribute_name} is locked and cannot be modified."
             )
 
         original_value = _held(self, attribute_name)
+        if (
+            original_value.__class__ in _SCALAR_TYPES
+            and value.__class__ in _SCALAR_TYPES
+            and self._tracking_plain_conversion
+        ):
+            # Nothing to convert, link or release for scalars.
+            super().__setattr__(attribute_name, value)
+            self._tracking_attribute_change("__setattr__", attribute_name, original_value, value)
+            return
         if original_value is _NOT_SET and attribute_name in self._tracking_pending_monitor:
             self._tracking_pending_monitor.discard(attribute_name)
             self._tracking_start_monitoring(attribute_name, value)

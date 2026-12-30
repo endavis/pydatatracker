@@ -22,6 +22,32 @@ def test_bench_trackeddict_default(benchmark: Any) -> None:
     benchmark(_fill_dict)
 
 
+def _overwrite_dict(payload: TrackedDict) -> None:
+    """Overwrite one existing key with a different value each time."""
+    for i in range(MUTATIONS):
+        payload["a"] = i + 1
+
+
+@pytest.mark.benchmark
+def test_bench_trackeddict_existing_key(benchmark: Any) -> None:
+    """Benchmark TrackedDict assignments to a key that already exists."""
+    benchmark.pedantic(
+        _overwrite_dict,
+        setup=lambda: ((TrackedDict({"a": 0}),), {}),
+        rounds=50,
+        iterations=1,
+    )
+
+
+def test_overwrite_benchmark_records_every_write() -> None:
+    """Guard: the benchmark overwrites an existing key and records each write."""
+    payload = TrackedDict({"a": 0})
+    before = len(payload.tracking_changes())
+    _overwrite_dict(payload)
+    assert len(payload.tracking_changes()) == before + MUTATIONS
+    assert len(payload) == 1
+
+
 @pytest.mark.benchmark
 def test_bench_trackeddict_snapshots(benchmark: Any) -> None:
     """Benchmark TrackedDict assignments with before/after snapshots enabled."""

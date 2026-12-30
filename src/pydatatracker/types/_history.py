@@ -167,6 +167,10 @@ class _HistoryMixin(_Members):
             The new entry; its tree starts with this object's place.
 
         """
+        return self._tracking_build_entry(kwargs)
+
+    def _tracking_build_entry(self, kwargs: dict[str, Any]) -> ChangeLogEntry:
+        """Build a change log entry from ``kwargs``, which is used and changed in place."""
         site = self._tracking_site
         if "locked" not in kwargs:
             kwargs["locked"] = "True" if self._tracking_locked else "False"
