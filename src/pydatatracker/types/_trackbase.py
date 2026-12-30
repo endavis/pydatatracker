@@ -198,6 +198,7 @@ __all__ = [
     "_run_tracked",
     "_same_value",
     "_settle_links",
+    "_stores_scalars_as_is",
     "_tracking_populate",
     "_tracking_rebuild",
     "_warn_old_hook",
@@ -660,3 +661,38 @@ class TrackBase(
 
         """
         return type(obj)._tracking_kind if isinstance(obj, TrackBase) else ""
+
+
+# The conversion and store hooks as they are here, captured at import. A class keeps the default
+# behavior for a plain value when every one of them is still the original, whatever was patched
+# on it or on ``TrackBase`` since the class was made.
+_ORIGINAL_HOOKS: tuple[tuple[str, Any], ...] = tuple(
+    (name, getattr(TrackBase, name))
+    for name in (
+        "tracking_convert_item",
+        "_tracking_convert_value",
+        "_tracking_convert_to_trackable",
+        "_tracking_store_item",
+    )
+)
+
+
+def _stores_scalars_as_is(cls: type, link: Any) -> bool:
+    """Return True when ``cls`` stores an exact scalar without conversion, link or store.
+
+    Checked when asked, by identity against the functions captured at import, so a hook
+    patched on an existing class (or on ``TrackBase``) is seen. A hook set on one instance is
+    not considered.
+
+    Args:
+        cls: The container class.
+        link: The class's own default ``_tracking_link_stored_value``.
+
+    Returns:
+        Whether every conversion, store and link hook of ``cls`` is the default one.
+
+    """
+    for name, original in _ORIGINAL_HOOKS:
+        if getattr(cls, name) is not original:
+            return False
+    return bool(cls._tracking_link_stored_value is link)  # type: ignore[attr-defined]

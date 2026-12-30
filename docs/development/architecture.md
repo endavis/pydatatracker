@@ -36,10 +36,10 @@ Each module has one job; imports run downward, so there is no cycle.
 | `_state.py` | Per-thread call state (`_calls`) and shared constants. The leaf of the import graph. |
 | `_deprecated.py` | The deprecated names and what resolves them (`_deprecated_alias`, `_adopt_from_mixin`). |
 | `_locks.py` | The lock protocol: `_LockGroup`, `_TreeLockHold`, `check_lock`, `merges_trees`, deferred links, and `_LinkLockMixin` (acquiring the locks of two trees being joined). |
-| `_pipeline.py` | The call pipeline and delivery: `_run_tracked`, `track_changes`, `_ChangeScope`, `_Delivery`, and `MAX_OBSERVER_CHAIN` and `MAX_OBSERVER_REACTIONS`. A call that owns its scope and has no observer, no parent and no queued entry records its entry directly instead of queueing a delivery. |
+| `_pipeline.py` | The call pipeline and delivery: `_run_tracked`, `_record_in_scope` (the same for `tracking_create_change`), `track_changes`, `_ChangeScope`, `_Delivery`, and `MAX_OBSERVER_CHAIN` and `MAX_OBSERVER_REACTIONS`. A call that owns its scope and has no observer, no parent and no queued entry records its entry directly instead of queueing a delivery. |
 | `_lockstate.py` | `tracking_lock` and `tracking_unlock` and the walk over a tree (`_LockStateMixin`). |
 | `_children.py` | Child links, parent links and occurrence counts (`_ChildLinkMixin`). |
-| `_conversion.py` | Conversion of stored values and the populator (`_ConversionMixin`). |
+| `_conversion.py` | Conversion of stored values and the populator (`_ConversionMixin`). A plain value skips the populator, and its hooks, when no conversion or store hook is overridden (`_stores_scalars_as_is` in `_trackbase.py`). |
 | `_observers.py` | `_ObserverRef` and observer registration and notification (`_ObserverMixin`). |
 | `_history.py` | Change entries: creating, recording and reading them, and the uuid tree (`_HistoryMixin`). |
 | `_lifecycle.py` | Runtime state, copying and pickling (`_LifecycleMixin`). |

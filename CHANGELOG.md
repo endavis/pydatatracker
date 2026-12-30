@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Creating an entry and creating a container cost less again (#283). Median of 7 alternating
+  runs, Python 3.12, one machine, in µs for 0.2.1, 0.4.1 and now: `ChangeLogEntry(...)` 1.01,
+  2.48 and 1.35; `tracking_create_change(...)` 2.86, 5.14 and 3.47; `TrackedDict` of 2 items with
+  its `init` entry 5.90, 10.45 and 6.51; without it 2.51, 4.25 and 2.35. Each plain item of a
+  `TrackedDict` costs 0.23, 0.45 and 0.02 µs ((20 items minus 0 items) / 20, no `init` entry),
+  and a `TrackedList` of 20 items without `init` 5.64, 10.05 and 2.39 µs. `ChangeLogEntry(...)`
+  and `tracking_create_change(...)` stay 1.33 and 1.21 times 0.2.1: storing the nine fields of an
+  immutable entry takes about 0.25 µs and copying `extra` into its read-only form about 0.07 µs.
+  A plain value such as a number or a string is stored without conversion or link when no
+  conversion hook is overridden, and an entry is filled in place. Entries, their order, observer
+  calls, locks and rollback are the same.
+
 ## [0.4.1] - 2026-12-30
 
 ### Changed

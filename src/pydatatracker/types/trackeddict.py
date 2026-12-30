@@ -50,6 +50,7 @@ from ._trackbase import (
     _SCALAR_TYPES,
     TrackBase,
     _call_context,
+    _stores_scalars_as_is,
     _tracking_populate,
     _TrackingKind,
     check_lock,
@@ -240,14 +241,15 @@ class TrackedDict[K, V](TrackBase, dict[K, V]):
                 with ``tracking_`` that is not a documented option raises ``TypeError``.
 
         """
-        reserved = sorted(key for key in kwargs if key.startswith("tracking_"))
-        if reserved:
-            msg = (
-                f"TrackedDict got unexpected tracking option(s) {reserved}. "
-                'Keyword keys starting with "tracking_" are reserved for options; '
-                'pass such data as a mapping instead, e.g. TrackedDict({"tracking_x": 1}).'
-            )
-            raise TypeError(msg)
+        if kwargs:
+            reserved = sorted(key for key in kwargs if key.startswith("tracking_"))
+            if reserved:
+                msg = (
+                    f"TrackedDict got unexpected tracking option(s) {reserved}. "
+                    'Keyword keys starting with "tracking_" are reserved for options; '
+                    'pass such data as a mapping instead, e.g. TrackedDict({"tracking_x": 1}).'
+                )
+                raise TypeError(msg)
         dict.__init__(self, *args, **kwargs)
         TrackBase.__init__(
             self,
@@ -272,16 +274,30 @@ class TrackedDict[K, V](TrackBase, dict[K, V]):
         Values are stored through ``dict.__setitem__`` so construction records no
         per-item change entries; only the container's own ``init`` entry is logged.
 
+        When every value is an exact scalar and no conversion hook is overridden, there is
+        nothing to convert, link or store, so the populator is not started.
+
         """
+        cls = type(self)
+        if (
+            cls._tracking_convert_steps is _DICT_STEPS
+            and _stores_scalars_as_is(cls, _DICT_LINK)
+            and _SCALAR_TYPES.issuperset(map(type, dict.values(self)))
+        ):
+            return
         _tracking_populate(self)
 
     def _tracking_convert_steps(self) -> Iterator[None]:
         """Convert and store the values one at a time, yielding after each.
 
         ``_tracking_populate`` drives this, filling child containers between steps, so
-        nested input does not recurse one level per container.
+        nested input does not recurse one level per container. An exact scalar is passed
+        over when no conversion hook is overridden.
         """
+        plain = _stores_scalars_as_is(type(self), _DICT_LINK)
         for key, value in list(dict.items(self)):
+            if plain and value.__class__ in _SCALAR_TYPES:
+                continue
             dict.__setitem__(self, key, self._tracking_store_item(value, key))
             yield
 
@@ -720,3 +736,8 @@ class TrackedDict[K, V](TrackBase, dict[K, V]):
         """
         self.update(other)
         return self
+
+
+# The default steps and link of ``TrackedDict``, to tell at run time that a subclass changed them.
+_DICT_STEPS = TrackedDict._tracking_convert_steps
+_DICT_LINK = TrackedDict._tracking_link_stored_value

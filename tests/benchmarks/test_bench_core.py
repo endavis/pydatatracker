@@ -5,6 +5,7 @@ from typing import Any
 import pytest
 
 from pydatatracker import TrackedDict, TrackedList, tracking_actor
+from pydatatracker.utils.changelog import ChangeLogEntry
 
 MUTATIONS = 200
 
@@ -137,3 +138,79 @@ def test_bench_trackedlist_pop_front_no_children(benchmark: Any, size: int) -> N
         items.pop(0)
 
     benchmark.pedantic(pop_front, setup=setup, rounds=30, iterations=1)
+
+
+def _create_entry() -> ChangeLogEntry:
+    return ChangeLogEntry("u", capture_stack=False, action="Invoked", flag="Info", type="T")
+
+
+@pytest.mark.benchmark
+def test_bench_changelogentry_create(benchmark: Any) -> None:
+    """Benchmark ChangeLogEntry(...) on its own."""
+    benchmark(_create_entry)
+
+
+@pytest.mark.benchmark
+def test_bench_tracking_create_change(benchmark: Any) -> None:
+    """Benchmark tracking_create_change on a capped node nobody observes."""
+    node = TrackedDict(tracking_capture_stack=False, tracking_max_changes=1000)
+    benchmark(node.tracking_create_change, action="Invoked", flag="Info")
+
+
+_PLAIN_ITEMS = {str(i): i for i in range(20)}
+
+
+@pytest.mark.benchmark
+@pytest.mark.parametrize("size", [0, 2, 20])
+def test_bench_trackeddict_create_plain(benchmark: Any, size: int) -> None:
+    """Benchmark creating a TrackedDict of plain items without an init entry."""
+    data = dict(list(_PLAIN_ITEMS.items())[:size])
+    benchmark(
+        TrackedDict,
+        data,
+        tracking_capture_stack=False,
+        tracking_record_init=False,
+    )
+
+
+@pytest.mark.benchmark
+def test_bench_trackeddict_create_with_init(benchmark: Any) -> None:
+    """Benchmark creating a TrackedDict of two items with its default init entry."""
+    benchmark(TrackedDict, {"line": "hello", "flag": True}, tracking_capture_stack=False)
+
+
+@pytest.mark.benchmark
+def test_bench_trackedlist_create_plain(benchmark: Any) -> None:
+    """Benchmark creating a TrackedList of 20 plain items without an init entry."""
+    data = list(range(20))
+    benchmark(
+        TrackedList,
+        data,
+        tracking_capture_stack=False,
+        tracking_record_init=False,
+    )
+
+
+def test_create_benchmarks_do_what_they_time() -> None:
+    """Guard: the benchmarked calls build what their names say."""
+    entry = _create_entry()
+    assert entry.extra["action"] == "Invoked"
+    assert entry.extra["flag"] == "Info"
+
+    node = TrackedDict(tracking_capture_stack=False, tracking_max_changes=1000)
+    before = len(node.tracking_changes())
+    node.tracking_create_change(action="Invoked", flag="Info")
+    assert len(node.tracking_changes()) == before + 1
+
+    for size in (0, 2, 20):
+        data = dict(list(_PLAIN_ITEMS.items())[:size])
+        built = TrackedDict(data, tracking_capture_stack=False, tracking_record_init=False)
+        assert dict(built) == data
+        assert built.tracking_changes() == []
+    with_init = TrackedDict({"line": "hello", "flag": True}, tracking_capture_stack=False)
+    assert len(with_init.tracking_changes()) == 1
+    plain_list = TrackedList(
+        list(range(20)), tracking_capture_stack=False, tracking_record_init=False
+    )
+    assert list(plain_list) == list(range(20))
+    assert plain_list.tracking_changes() == []
