@@ -36,7 +36,7 @@ Each module has one job; imports run downward, so there is no cycle.
 | `_state.py` | Per-thread call state (`_calls`) and shared constants. The leaf of the import graph. |
 | `_deprecated.py` | The deprecated names and what resolves them (`_deprecated_alias`, `_adopt_from_mixin`). |
 | `_locks.py` | The lock protocol: `_LockGroup`, `_TreeLockHold`, `check_lock`, `merges_trees`, deferred links, and `_LinkLockMixin` (acquiring the locks of two trees being joined). |
-| `_pipeline.py` | The call pipeline and delivery: `_run_tracked`, `track_changes`, `_ChangeScope`, `_Delivery`, and `MAX_OBSERVER_CHAIN` and `MAX_OBSERVER_REACTIONS`. |
+| `_pipeline.py` | The call pipeline and delivery: `_run_tracked`, `track_changes`, `_ChangeScope`, `_Delivery`, and `MAX_OBSERVER_CHAIN` and `MAX_OBSERVER_REACTIONS`. A call that owns its scope and has no observer, no parent and no queued entry records its entry directly instead of queueing a delivery. |
 | `_lockstate.py` | `tracking_lock` and `tracking_unlock` and the walk over a tree (`_LockStateMixin`). |
 | `_children.py` | Child links, parent links and occurrence counts (`_ChildLinkMixin`). |
 | `_conversion.py` | Conversion of stored values and the populator (`_ConversionMixin`). |
@@ -50,8 +50,9 @@ Three rules keep the split safe:
 
 - A module global that is rebound or patched has one home. `_deferred_total` and
   `_acquire_node_lock` are in `_locks.py`, next to the code that reads them; a copy imported into
-  another module would go stale, so `_trackbase.py` does not re-export them. A test that patches
-  them patches `_locks`.
+  another module would go stale, so `_trackbase.py` does not re-export them. `trackedattributes.py`
+  also reads them, through the `_locks` module and never by name. A test that patches them patches
+  `_locks`.
 - The module name of the `pydatatracker.types._trackbase` logger stays: `_tracking_debug` is
   a method of `TrackBase` in `_trackbase.py`.
 - A mixin never imports `_trackbase` at run time. A name that must be `TrackBase` when the code

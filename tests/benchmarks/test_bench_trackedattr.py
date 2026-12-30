@@ -74,3 +74,59 @@ def test_benchmarked_objects_track_writes(factory: Callable[[], TrackedAttr]) ->
     before = len(obj.tracking_changes())
     _update(obj)
     assert len(obj.tracking_changes()) == before + 1
+
+
+_FIELDS = tuple(f"f{i}" for i in range(14))
+
+
+class _Wide(TrackedAttr):
+    """TrackedAttr declaring fourteen fields, none assigned by the constructor."""
+
+    tracking_fields = _FIELDS
+
+    def __init__(self) -> None:
+        super().__init__(tracking_max_changes=1000)
+
+
+def _update_many(obj: TrackedAttr) -> None:
+    """Many changes to one declared field, each to a different value."""
+    for i in range(1, 201):
+        obj.f0 = i
+
+
+def _first_assignments(obj: TrackedAttr) -> None:
+    """The first assignment of every declared field, which records nothing."""
+    for name in _FIELDS:
+        setattr(obj, name, 0)
+
+
+@pytest.mark.benchmark
+def test_bench_trackedattr_update_many(benchmark: Any) -> None:
+    """Benchmark many changes to one declared field."""
+
+    def setup() -> tuple[tuple[Any, ...], dict[str, Any]]:
+        obj = _Wide()
+        obj.f0 = 0
+        return (obj,), {}
+
+    benchmark.pedantic(_update_many, setup=setup, rounds=50, iterations=1)
+
+
+@pytest.mark.benchmark
+def test_bench_trackedattr_first_assignment(benchmark: Any) -> None:
+    """Benchmark the first assignment of fourteen declared fields on fresh objects."""
+
+    def setup() -> tuple[tuple[Any, ...], dict[str, Any]]:
+        return (_Wide(),), {}
+
+    benchmark.pedantic(_first_assignments, setup=setup, rounds=200, iterations=1)
+
+
+def test_write_benchmarks_do_what_they_time() -> None:
+    """Guard: the update records every change, the first assignments record none."""
+    obj = _Wide()
+    _first_assignments(obj)
+    assert obj._tracking_attributes_to_monitor == list(_FIELDS)
+    assert obj.tracking_changes() == []
+    _update_many(obj)
+    assert len(obj.tracking_changes()) == 200

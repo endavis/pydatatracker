@@ -322,7 +322,13 @@ def merges_trees(method: Callable[..., Any] | None = None, *, pairs: bool = Fals
     def decorator(func: Callable[..., Any]) -> Callable[..., Any]:
         @wraps(func)
         def wrapper(self: Any, *args: Any, **kwargs: Any) -> Any:
-            self._tracking_premerge(args, kwargs, pairs=pairs)
+            if kwargs:
+                self._tracking_premerge(args, kwargs, pairs=pairs)
+            else:
+                for arg in args:
+                    if arg.__class__ not in _SCALAR_TYPES:
+                        self._tracking_premerge(args, kwargs, pairs=pairs)
+                        break
             return func(self, *args, **kwargs)
 
         return wrapper

@@ -283,6 +283,14 @@ def materialises_iterables(
     return decorator
 
 
+_DELIVERY_STEPS = (
+    "_tracking_receive_change",
+    "_tracking_deliver_change",
+    "_tracking_run_observers",
+    "_tracking_finish_delivery",
+)
+
+
 def _resolve_renamed_names(cls: type) -> None:
     """Make a class that still uses an old extension-point or method name work, and warn once.
 
@@ -322,6 +330,9 @@ def _resolve_renamed_names(cls: type) -> None:
     cls._tracking_overrides_conversion = (  # type: ignore[attr-defined]
         cls.tracking_convert_item is not TrackBase.tracking_convert_item  # type: ignore[attr-defined]
         or cls._tracking_convert_value is not TrackBase._tracking_convert_value  # type: ignore[attr-defined]
+    )
+    cls._tracking_plain_delivery = all(  # type: ignore[attr-defined]
+        getattr(cls, name) is getattr(TrackBase, name) for name in _DELIVERY_STEPS
     )
     for old, new in _RENAMED_METHODS.items():
         value = own.get(old)
@@ -376,6 +387,9 @@ class TrackBase(
     # ``_tracking_convert_value``, under either spelling. Resolved once at class creation by
     # ``_resolve_renamed_names``, after the old and new names are bound to one function.
     _tracking_overrides_conversion: ClassVar[bool] = False
+    # True when the class replaces none of the delivery steps in ``_DELIVERY_STEPS``, so a
+    # call that nobody observes may record its entry directly (see ``_run_tracked``).
+    _tracking_plain_delivery: ClassVar[bool] = True
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         """Bind the old extension-point names to the new ones (``_resolve_renamed_names``).

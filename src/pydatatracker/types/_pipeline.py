@@ -368,8 +368,14 @@ def _run_tracked(self: Any, method: Callable[..., Any], args: Any, kwargs: Any) 
     happened. A body that raises has the child links and counts it made undone, and
     its exception wins over observer failures.
     """
-    own = _ChangeScope(self)
-    with own as scope:
+    scopes = _calls.scopes
+    scope = _covering_scope(self) if scopes else None
+    own = scope is None
+    if scope is None:
+        scope = _ChangeScope(self)
+        scope.opened = True
+        scopes.append(scope)
+    try:
         snapshots = self._tracking_capture_snapshots and self._tracking_is_trackable(self) in [
             "TrackedDict",
             "TrackedList",
@@ -404,6 +410,26 @@ def _run_tracked(self: Any, method: Callable[..., Any], args: Any, kwargs: Any) 
             ctx.setdefault("method", method.__name__)
             if ctx["method"] is None:
                 del ctx["method"]
-            scope.add(self, self._tracking_build_change(**ctx), settle=scope is not own)
-
+            entry = self._tracking_build_entry(ctx)
+            if (
+                own
+                and not scope.queue
+                and scope.overflow is None
+                and not self._tracking_observers
+                and not self._tracking_parents
+                and self._tracking_plain_delivery
+            ):
+                # Nobody to notify: what delivery would do is record the entry here.
+                self._tracking_record_change(entry)
+            else:
+                scope.add(self, entry, settle=not own)
+    except BaseException as exc:
+        if own:
+            scope.__exit__(type(exc), exc, None)
+        raise
+    if own:
+        if scope.queue or scope.overflow is not None:
+            scope.__exit__(None, None, None)
+        else:
+            scopes.remove(scope)
     return result

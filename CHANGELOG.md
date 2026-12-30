@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- A write costs about as much as in 0.2.1 again (#280). Median of 11 alternating runs, Python
+  3.12, one machine, for 0.2.1, 0.4.0 and now: a `TrackedAttr` change 5.24, 8.59 and 5.53 µs;
+  `d[k] = v` 5.66, 8.25 and 6.07 µs; `append` 4.88, 6.85 and 5.04 µs; the first assignment of a
+  declared field 1.12, 2.50 and 0.57 µs. Storing a plain value such as a number or a string, and
+  writing to a container with no observer and no parent, now skip work that had no effect there.
+  Entries, their order, observer calls, locks and rollback are the same.
+
+### Fixed
+
+- The 0.3.0 note "A write is no slower" compared before and after #224 only, not with the previous
+  release. Writes in 0.3.0 and 0.4.0 were slower than in 0.2.1, as the figures above show for
+  0.4.0 (#280).
+
 ## [0.4.0] - 2026-12-30
 
 ### Added
