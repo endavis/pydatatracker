@@ -103,7 +103,9 @@ class _LockStateMixin(_Members):
 
         The same behavior. It warns with ``DeprecationWarning`` and goes from 0.4.0 at
         the earliest. A subclass that overrides this name is not called by the package,
-        which uses ``tracking_lock``; override that instead.
+        which uses ``tracking_lock``; override that instead. That override is called
+        when you call it and when the object is attached to a parent that is already locked,
+        not when a parent that already holds the object is locked.
         """
         warnings.warn(
             f"lock() is deprecated; use tracking_lock() (removal no earlier than "

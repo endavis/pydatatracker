@@ -114,6 +114,7 @@ def tracked_dict_construction() -> None:
 def tracked_attr_use() -> None:
     class Settings(TrackedAttr):
         tracking_fields = ("level",)
+        tracking_lock_exempt = ("level",)
 
         def __init__(self) -> None:
             super().__init__(tracking_name="settings")

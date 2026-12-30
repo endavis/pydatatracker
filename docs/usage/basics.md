@@ -76,7 +76,8 @@ deletion on a `TrackedList` are tracked and respect `tracking_lock()`. A slice c
 
 A `TrackedAttr` locked with `tracking_lock()` raises `RuntimeError` on assignment to any
 monitored attribute, including one added to monitoring after the lock, and stores and
-logs nothing. Unmonitored attributes can still be assigned. Locks are not counted: one
+logs nothing. Unmonitored attributes can still be assigned. A class can leave declared fields
+writable on a locked object: see [Fields a whole-object lock leaves writable](#fields-a-whole-object-lock-leaves-writable). Locks are not counted: one
 `tracking_unlock()` (or `tracking_unlock(name)`) undoes any number of `tracking_lock()` calls.
 
 `tracking_lock(name)` and `tracking_unlock(name)` on a `TrackedAttr` raise `ValueError`, changing and logging
@@ -167,7 +168,7 @@ assert parent.tracking_last_change().path == ("c", "x")
 - **Locks.** A child is locked while any of its parents locks it. Storing a child into a
   locked container is still rejected. Storing a locked standalone child into an unlocked
   container unlocks it. `tracking_unlock()` on one parent leaves the child locked while another parent
-  still locks it. `tracking_unlock()` on the child itself raises `RuntimeError` while any parent locks it. For a `TrackedAttr` parent, locking the attribute that holds the child counts.
+  still locks it. `tracking_unlock()` on the child itself raises `RuntimeError` while any parent locks it. For a `TrackedAttr` parent, locking the attribute that holds the child counts. A container held only by fields the parent exempts with `tracking_lock_exempt` is not locked by the parent's whole-object lock ([details](#fields-a-whole-object-lock-leaves-writable)).
 - **Thread locks.** Linking merges the two trees onto one lock group; see [Threading](threading.md).
 - **Cycles.** A value that would close a cycle (the container itself, or anything that already
   holds the container below it) is stored but not linked, so it does not forward. It waits as an
@@ -316,8 +317,11 @@ at the caller. They go no earlier than 0.4.0.
 
 The package never calls the old names, so a `TrackedAttr` can have an attribute or declared field
 called `lock`, `unlock`, `last_change` or `changes_since`. A subclass that overrides one of those four
-methods is warned about when the class is defined, and the override is not called by the package
-(for example when a child is locked because a parent is); override the `tracking_` name. A subclass
+methods is warned about when the class is defined, and the override is not called by the package.
+Override the `tracking_` name instead. An override of `tracking_lock` is called when you call it and when the
+object is attached to a parent that is already locked. It is not called when a parent that already holds the object is
+locked: that sets the locks directly. To keep fields writable on a locked `TrackedAttr`, declare them in
+`tracking_lock_exempt`. A subclass
 that still defines one of the three hooks keeps working and gets one warning, when the class is
 defined; if it and a base class (or the same class) define both spellings, the most derived
 definition wins, and in one class the new spelling wins. `super()._tracking_convert_item(...)` in an
@@ -361,6 +365,67 @@ because a subclass's may read attributes assigned after `super().__init__()`. `T
 `TrackedList` record `dict.__repr__(self)` / `list.__repr__(self)` (a `<unrepresentable ...>`
 placeholder if a stored value's `repr()` raises); `TrackedAttr` records the class name only.
 Override `_tracking_init_data(self) -> str` to change it; it must not raise.
+
+### Fields a whole-object lock leaves writable
+
+`tracking_lock()` refuses writes to every monitored field. List declared fields in
+`tracking_lock_exempt` to keep them writable on a locked object, for example a flag that records
+progress on an otherwise frozen record. The names must be in `tracking_fields`, inherited ones
+included; any other name, including one monitored only at runtime, raises `ValueError` when the
+class is defined.
+
+```python
+from pydatatracker import TrackedAttr, TrackedDict
+
+
+class Line(TrackedAttr):
+    tracking_fields = ("text", "sent", "meta")
+    tracking_lock_exempt = ("sent", "meta")
+
+    def __init__(self) -> None:
+        super().__init__(tracking_auto_convert=True)
+        self.text = "hello"
+        self.sent = False
+        self.meta = {"tries": 0}
+
+
+line = Line()
+line.tracking_lock()
+line.sent = True  # exempt: written, and recorded as an `update`
+line.meta["tries"] = 1  # a container held only by an exempt field is not locked
+assert line.tracking_last_change().action == "update"
+try:
+    line.text = "bye"
+except RuntimeError:
+    pass
+else:
+    raise AssertionError("text is locked")
+
+try:
+    class Bad(TrackedAttr):
+        tracking_fields = ("a",)
+        tracking_lock_exempt = ("b",)
+except ValueError:
+    pass
+else:
+    raise AssertionError("b is not declared")
+```
+
+- **Inheritance.** Exemptions are combined across base classes and plain mixins, as
+  `tracking_fields` is. A subclass cannot remove one.
+- **Locks by name.** `tracking_lock("sent")` still refuses writes to an exempt field, before or
+  after the whole-object lock. `tracking_unlock("sent")` makes it writable again while the object
+  stays locked. The whole-object `tracking_unlock()` clears a lock by name on an exempt field too.
+- **Containers.** A tracked container is left unlocked by the whole-object lock when only exempt
+  fields hold it. It stays locked if a non-exempt field of the object, or another parent that
+  locks it, holds it too. Storing a container that was locked on its own into an exempt field of
+  a locked object unlocks it unless a parent locks it, as storing it into an unlocked object does.
+  `tracking_lock("name")` on an exempt field locks the container for as long as the name is locked.
+- **Attached children.** A child attached with `tracking_parent=` that no field holds is locked
+  when it is attached after the whole-object lock, whatever its `tracking_location`, and is
+  unlocked when it is stored in an exempt field.
+- **Parent locks.** The exemption applies the same way whether the object is attached to a parent
+  before or after that parent is locked.
 
 ### Constructor options
 
