@@ -20,7 +20,7 @@ from ..utils.changelog import ChangeLogEntry, _snapshot, _tree_item
 from ._deprecated import _REMOVAL_RELEASE, _deprecated_alias
 from ._locks import _TreeLockHold
 from ._members import _Members
-from ._pipeline import _ChangeScope
+from ._pipeline import _record_in_scope
 from .actor import current_actor
 
 
@@ -136,7 +136,8 @@ class _HistoryMixin(_Members):
 
         The entry is built by ``_tracking_build_change`` and delivered through the open
         ``_ChangeScope`` of this tree, or a scope of its own when none is open: observers
-        run after the call that is changing the tree has made all of its changes.
+        run after the call that is changing the tree has made all of its changes. With no
+        observer, no parent and no open scope, the entry is only recorded here.
 
         Args:
             _skip: Ids of the nodes that record their own entry for the same call and so
@@ -144,14 +145,7 @@ class _HistoryMixin(_Members):
             **kwargs: Additional keyword arguments to include in the change log entry.
 
         """
-        own = _ChangeScope(self)
-        with own as scope:
-            scope.add(
-                self,
-                self._tracking_build_change(**kwargs),
-                settle=scope is not own,
-                skip=_skip,
-            )
+        _record_in_scope(self, kwargs, _skip)
 
     def _tracking_build_change(self, **kwargs: Any) -> ChangeLogEntry:
         """Build a change log entry for this object without recording it.

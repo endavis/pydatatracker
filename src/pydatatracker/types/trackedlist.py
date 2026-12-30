@@ -49,6 +49,7 @@ from ._trackbase import (
     TrackBase,
     TrackingContext,
     _call_context,
+    _stores_scalars_as_is,
     _tracking_populate,
     _TrackingKind,
     check_lock,
@@ -154,16 +155,30 @@ class TrackedList[T](TrackBase, list[T]):
         Values are stored through ``list.__setitem__`` so construction records no
         per-item change entries; only the container's own ``init`` entry is logged.
 
+        When every item is an exact scalar and no conversion hook is overridden, there is
+        nothing to convert, link or store, so the populator is not started.
+
         """
+        cls = type(self)
+        if (
+            cls._tracking_convert_steps is _LIST_STEPS
+            and _stores_scalars_as_is(cls, _LIST_LINK)
+            and _SCALAR_TYPES.issuperset(map(type, list.__iter__(self)))
+        ):
+            return
         _tracking_populate(self)
 
     def _tracking_convert_steps(self) -> Iterator[None]:
         """Convert and store the values one at a time, yielding after each.
 
         ``_tracking_populate`` drives this, filling child containers between steps, so
-        nested input does not recurse one level per container.
+        nested input does not recurse one level per container. An exact scalar is passed
+        over when no conversion hook is overridden.
         """
+        plain = _stores_scalars_as_is(type(self), _LIST_LINK)
         for index, value in enumerate(list(list.__iter__(self))):
+            if plain and value.__class__ in _SCALAR_TYPES:
+                continue
             list.__setitem__(self, index, self._tracking_store_item(value, index))
             yield
 
@@ -779,3 +794,8 @@ class TrackedList[T](TrackBase, list[T]):
         last = len(self) - 1
         for pos, item in enumerate(self):
             yield f"[{pos}]", item, pos == last
+
+
+# The default steps and link of ``TrackedList``, to tell at run time that a subclass changed them.
+_LIST_STEPS = TrackedList._tracking_convert_steps
+_LIST_LINK = TrackedList._tracking_link_stored_value

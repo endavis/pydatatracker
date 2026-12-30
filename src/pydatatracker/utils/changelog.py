@@ -300,18 +300,6 @@ class ReadOnlyDict(dict[Any, Any]):
 _put = object.__setattr__
 _NO_STACK = FrozenList()
 _NO_TREE = FrozenList()
-# What ``ChangeLogEntry._init`` stores; ``tree`` is computed when it is first read.
-_BUILT_FIELDS = (
-    "uuid",
-    "tracked_item_uuid",
-    "created_time",
-    "actor",
-    "stack",
-    "extra",
-    "path",
-    "truncated",
-    "_site",
-)
 
 
 def _tree_item(site: tuple[str, bool, str], uuid: str, location: Any) -> ReadOnlyDict:
@@ -414,44 +402,46 @@ class ChangeLogEntry:
                     - method: The method name that caused the change
 
         """
-        built = _Building.__new__(_Building)
-        built._init(self, item_uuid, capture_stack, kwargs, None)
-        for name in _BUILT_FIELDS:
-            _put(self, name, getattr(built, name))
+        self._init(item_uuid, capture_stack, kwargs, None)
 
     @staticmethod
     def _create(
         item_uuid: str, capture_stack: bool, extra: dict[str, Any], site: Any
     ) -> "ChangeLogEntry":
         """Build the entry of a container's change; ``extra`` is used and changed in place."""
-        entry: ChangeLogEntry = _Building.__new__(_Building)
-        entry._init(entry, item_uuid, capture_stack, extra, site)
-        entry.__class__ = ChangeLogEntry
+        entry = object.__new__(ChangeLogEntry)
+        entry._init(item_uuid, capture_stack, extra, site)
         return entry
 
     def _init(
         self,
-        caller: "ChangeLogEntry",
         item_uuid: str,
         capture_stack: bool,
         extra: dict[str, Any],
         site: Any,
     ) -> None:
-        """Fill in an entry that is open to stores; render and bound ``extra``.
+        """Fill in this entry: compute every field first, then store; render and bound ``extra``.
 
         Capturing the actor and the stack calls ``get_stack`` and ``find_relevant_actor`` of
-        ``caller``, the entry asked for, so a subclass can override them.
+        this entry before anything is stored, so a subclass can override them. The entry never
+        accepts an ordinary store, so it is immutable throughout.
         """
         path = extra.pop("path", ())
         actor = extra.pop("actor", None)
         if capture_stack and actor is None:
-            stack = FrozenList(caller.get_stack())
-            actor = caller.find_relevant_actor()
+            stack = FrozenList(self.get_stack())
+            actor = self.find_relevant_actor()
         else:
             stack = _NO_STACK
         truncated = False
         limit = MAX_RENDERED_LENGTH
         for item, content in extra.items():
+            if (
+                type(content) is str
+                and item not in DATA_FIELDS
+                and (limit is None or len(content) <= limit)
+            ):
+                continue
             if item in DATA_FIELDS:
                 content = str(content) if isinstance(content, Rendered) else safe_repr(content)
             elif isinstance(content, str):
@@ -465,17 +455,30 @@ class ChangeLogEntry:
                 content, _ = bound_text(content, limit)
                 truncated = True
             extra[item] = content
-        # Plain stores are much cheaper than ``object.__setattr__`` for each field: the entry
-        # is open to them only while it is built here, before anything else can see it.
-        self.uuid = f"{getrandbits(128):032x}"  # nosec B311  # opaque dedup id
-        self.tracked_item_uuid = item_uuid
-        self.created_time = _next_timestamp()
-        self.actor = actor or ""
-        self.stack = stack
-        self.extra = ReadOnlyDict(extra)
-        self.path = path if type(path) is tuple else tuple(path)
-        self.truncated = truncated
-        self._site = site
+        uuid = "%032x" % getrandbits(128)  # noqa: UP031  # nosec B311  # opaque dedup id
+        created = _next_timestamp()
+        read_only = ReadOnlyDict(extra)
+        built_path = path if type(path) is tuple else tuple(path)
+        if type(self) is ChangeLogEntry:
+            _set_uuid(self, uuid)
+            _set_tracked_item_uuid(self, item_uuid)
+            _set_created_time(self, created)
+            _set_actor(self, actor or "")
+            _set_stack(self, stack)
+            _set_extra(self, read_only)
+            _set_path(self, built_path)
+            _set_truncated(self, truncated)
+            _set_site(self, site)
+        else:
+            _put(self, "uuid", uuid)
+            _put(self, "tracked_item_uuid", item_uuid)
+            _put(self, "created_time", created)
+            _put(self, "actor", actor or "")
+            _put(self, "stack", stack)
+            _put(self, "extra", read_only)
+            _put(self, "path", built_path)
+            _put(self, "truncated", truncated)
+            _put(self, "_site", site)
 
     def _view(self, item_uuid: str, location: Any, child_delimiter: str, site: Any) -> Any:
         """Return this entry as an ancestor sees it.
@@ -969,8 +972,13 @@ class _View(ChangeLogEntry):
     __slots__ = ("_below", "_cdelim", "_loc", "_origin")
 
 
-class _Building(ChangeLogEntry):
-    """An entry while it is being built: ordinary attribute stores are allowed."""
-
-    __slots__ = ()
-    __setattr__ = object.__setattr__  # type: ignore[assignment]
+# One bound setter per built field, so filling an exact ``ChangeLogEntry`` skips the name lookup.
+_set_uuid: Any = ChangeLogEntry.__dict__["uuid"].__set__
+_set_tracked_item_uuid: Any = ChangeLogEntry.__dict__["tracked_item_uuid"].__set__
+_set_created_time: Any = ChangeLogEntry.__dict__["created_time"].__set__
+_set_actor: Any = ChangeLogEntry.__dict__["actor"].__set__
+_set_stack: Any = ChangeLogEntry.__dict__["stack"].__set__
+_set_extra: Any = ChangeLogEntry.__dict__["extra"].__set__
+_set_path: Any = ChangeLogEntry.__dict__["path"].__set__
+_set_truncated: Any = ChangeLogEntry.__dict__["truncated"].__set__
+_set_site: Any = ChangeLogEntry.__dict__["_site"].__set__

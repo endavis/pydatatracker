@@ -411,6 +411,7 @@ def _run_tracked(self: Any, method: Callable[..., Any], args: Any, kwargs: Any) 
             if ctx["method"] is None:
                 del ctx["method"]
             entry = self._tracking_build_entry(ctx)
+            # The same condition as in ``_record_in_scope``: keep the two in step.
             if (
                 own
                 and not scope.queue
@@ -433,3 +434,43 @@ def _run_tracked(self: Any, method: Callable[..., Any], args: Any, kwargs: Any) 
         else:
             scopes.remove(scope)
     return result
+
+
+def _record_in_scope(node: Any, kwargs: dict[str, Any], skip: Any) -> None:
+    """Build the entry of ``tracking_create_change`` and deliver it; the caller holds the lock.
+
+    A scope is opened before the entry is built, because rendering a value or finding the actor
+    can run user code, and a change that code makes must join it. The flat conditions are tested
+    after the build, so an observer or a parent added meanwhile is seen. Without a queue, an
+    overflow, an observer or a parent, delivery would only record the entry on ``node``, so that
+    is done at once. The same condition is in ``_run_tracked``: keep the two in step.
+    """
+    scopes = _calls.scopes
+    scope = _covering_scope(node) if scopes else None
+    own = scope is None
+    if scope is None:
+        scope = _ChangeScope(node)
+        scope.opened = True
+        scopes.append(scope)
+    try:
+        entry = node._tracking_build_change(**kwargs)
+        if (
+            own
+            and not scope.queue
+            and scope.overflow is None
+            and not node._tracking_observers
+            and not node._tracking_parents
+            and node._tracking_plain_delivery
+        ):
+            node._tracking_record_change(entry)
+        else:
+            scope.add(node, entry, settle=not own, skip=skip)
+    except BaseException as exc:
+        if own:
+            scope.__exit__(type(exc), exc, None)
+        raise
+    if own:
+        if scope.queue or scope.overflow is not None:
+            scope.__exit__(None, None, None)
+        else:
+            scopes.remove(scope)
