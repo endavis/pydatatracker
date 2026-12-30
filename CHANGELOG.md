@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `TrackedAttr.tracking_lock_exempt`: declared fields that a whole-object `tracking_lock()` leaves
+  writable (#272). A container held only by exempt fields is not locked either. A name that is not
+  in `tracking_fields` raises `ValueError` when the class is defined. Classes that do not declare it
+  behave as before.
+
+### Fixed
+
+- The 0.3.0 note on overriding `lock`, `unlock`, `last_change` and `changes_since` was wrong about
+  `tracking_lock`: an override of it is called when you call it and when an object is attached to a
+  parent that is already locked, but not when a parent that already holds the object is locked
+  (#272).
+
 ## [0.3.0] - 2026-12-24
 
 ### Breaking changes
@@ -171,8 +185,11 @@ A class that still defines one of the three hooks gets one warning when it is de
 definition keeps working; the most derived definition wins, and the new spelling wins within one
 class. `super()._tracking_convert_item(...)` still reaches the default. The package never calls the
 old method names, so an override of `lock`, `unlock`, `last_change` or `changes_since` is warned about
-at class definition and is no longer called by the package (for example when a child is locked
-because a parent is): override the `tracking_` name. A `TrackedAttr` can now have an attribute or
+at class definition and is no longer called by the package. Override the `tracking_` name instead. An
+override of `tracking_lock` is called when you call it and when the object is attached to a parent that
+is already locked. It is not called when a parent that already holds the object is locked: that sets
+the locks directly. To keep fields writable on a locked `TrackedAttr`, declare them in
+`tracking_lock_exempt` (from the next release). A `TrackedAttr` can now have an attribute or
 declared field named `lock`, `unlock`, `last_change` or `changes_since`.
 
 ### Changed

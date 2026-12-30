@@ -80,7 +80,9 @@ class _ChildLinkMixin(_Members):
                 if value is not self:
                     self._tracking_block_store(value, location)
                 return
-            self._tracking_add_child_tracked_item(location, value)
+            self._tracking_link_child(
+                location, value, sync_lock=self._tracking_syncs_on_link(location)
+            )
             entry = self._tracking_child_tracked_items.get(value._tracking_uuid)
             if entry is None:
                 # The link was deferred (the other tree's lock is busy): hold the value
@@ -400,7 +402,7 @@ class _ChildLinkMixin(_Members):
                     if child is not self:
                         self._tracking_block_store_held(child, record.location)
                     return
-            self._tracking_link_held(record.location, child, record.sync_lock)
+            self._tracking_link_held(record.location, child, record.sync_lock or record.counted)
         finally:
             for lock in reversed(held):
                 lock.release()
@@ -437,6 +439,18 @@ class _ChildLinkMixin(_Members):
 
         """
         return self._tracking_locked
+
+    def _tracking_syncs_on_link(self, location: Any) -> bool:
+        """Return True if a value stored at ``location`` takes this parent's lock rule when linked.
+
+        A subclass answers False when the rule depends on a value that is not stored yet;
+        it then syncs the child after the store.
+
+        Args:
+            location: The index, key or name the value is stored at.
+
+        """
+        return True
 
     def _tracking_any_parent_locks(self) -> bool:
         """Return True if any live parent locks this item."""

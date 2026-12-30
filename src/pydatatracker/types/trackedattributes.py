@@ -96,11 +96,20 @@ class TrackedAttr(TrackBase):
     their names may be registered before they are set, and the first assignment
     then records ``start monitoring``.
 
+    ``tracking_lock_exempt`` lists declared fields that a whole-object
+    ``tracking_lock()`` leaves writable. Names are combined across base classes, and
+    one that is not in the declared ``tracking_fields`` raises ``ValueError`` when the
+    class is defined. A tracked container held only by exempt fields is not locked by
+    the whole-object lock; held by a non-exempt field too, it is. ``tracking_lock(name)``
+    still locks an exempt field.
+
     """
 
     _tracking_kind: ClassVar[_TrackingKind] = "TrackedAttr"
     tracking_fields: ClassVar[tuple[str, ...]] = ()
     _tracking_declared_fields: ClassVar[tuple[str, ...]] = ()
+    tracking_lock_exempt: ClassVar[tuple[str, ...]] = ()
+    _tracking_lock_exempt_fields: ClassVar[frozenset[str]] = frozenset()
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         """Compute the declared monitored fields for a subclass.
@@ -111,13 +120,22 @@ class TrackedAttr(TrackBase):
         """
         super().__init_subclass__(**kwargs)
         declared: list[str] = []
+        exempt: list[str] = []
         for klass in reversed(cls.__mro__):
             own = klass.__dict__
+            exempt.extend(own.get("tracking_lock_exempt", ()))
             # A plain mixin has only the name it was written with.
             for name in own.get("tracking_fields", own.get("_tracking_fields", ())):
                 if name not in declared:
                     declared.append(name)
         cls._tracking_declared_fields = tuple(declared)
+        unknown = [name for name in exempt if name not in declared]
+        if unknown:
+            raise ValueError(
+                f"{cls.__name__}.tracking_lock_exempt names {unknown[0]!r}, which is not in "
+                f"its declared tracking_fields."
+            )
+        cls._tracking_lock_exempt_fields = frozenset(exempt)
         if cls.__dict__.get("tracking_fields") and "tracking_record_init" not in cls.__dict__:
             cls.tracking_record_init = False
             cls._tracking_record_init = False
@@ -189,10 +207,13 @@ class TrackedAttr(TrackBase):
 
         """
         value = self._tracking_convert_value(value, attribute_name)
+        moves = self._tracking_store_moves_lock(attribute_name, value)
         self._tracking_link_stored_value(value, attribute_name)
         object.__setattr__(self, attribute_name, value)
         self._tracking_attributes_to_monitor.append(attribute_name)
         self._tracking_original_values[attribute_name] = value
+        if moves:
+            self._tracking_sync_held_child(value)
 
     def _tracking_is_tracking_attribute(self, attribute_name: str) -> bool:
         """Check if the specified attribute is being tracked.
@@ -280,10 +301,82 @@ class TrackedAttr(TrackBase):
             child: One of this instance's children.
 
         """
-        if self._tracking_locked:
+        exempt = self._tracking_lock_exempt_fields
+        if self._tracking_locked and not exempt:
             return True
         locked: set[str] = self.__dict__.get("_tracking_locked_attributes") or set()
-        return any(self.__dict__.get(name) is child for name in locked)
+        if any(self.__dict__.get(name) is child for name in locked):
+            return True
+        if not self._tracking_locked:
+            return False
+        # Held by no field means attached only, which stays locked.
+        names = self._tracking_holding_names(child)
+        return not names or any(name not in exempt for name in names)
+
+    def _tracking_syncs_on_link(self, location: Any) -> bool:
+        """Return False for a store into an exempt field of a locked object.
+
+        The value is not in ``__dict__`` yet, so the lock rule cannot see which field
+        holds it; ``_tracking_sync_held_child`` applies the rule after the store.
+
+        Args:
+            location: The name the value is stored at.
+
+        """
+        return not (self._tracking_locked and location in self._tracking_lock_exempt_fields)
+
+    def _tracking_refuses_write(self, attribute_name: str) -> bool:
+        """Return True if a write to or delete of ``attribute_name`` is refused by a lock.
+
+        Args:
+            attribute_name: The attribute name.
+
+        """
+        if self._tracking_is_locked_attribute(attribute_name):
+            return True
+        return self._tracking_locked and attribute_name not in self._tracking_lock_exempt_fields
+
+    def _tracking_store_moves_lock(self, attribute_name: str, value: Any) -> bool:
+        """Return True if storing ``value`` changes the lock rule for it, so it needs a sync.
+
+        Call it before the value is linked. Only a locked object with exempt fields
+        can answer True.
+
+        Args:
+            attribute_name: The name the value is stored at.
+            value: The value about to be stored.
+
+        """
+        exempt = self._tracking_lock_exempt_fields
+        if not self._tracking_locked or not exempt:
+            return False
+        if value.__class__ in _SCALAR_TYPES or not self._tracking_is_trackable(value):
+            return False
+        entry = self._tracking_child_tracked_items.get(value._tracking_uuid)
+        if attribute_name in exempt:
+            return entry is None or entry["count"] <= 0
+        if entry is None:
+            return False
+        others = [n for n in self._tracking_holding_names(value) if n != attribute_name]
+        return bool(others) and all(n in exempt for n in others)
+
+    def _tracking_sync_held_child(self, value: Any) -> None:
+        """Lock or unlock a stored child to match the any-parent rule; run no user code.
+
+        Args:
+            value: The value just stored.
+
+        """
+        if value._tracking_uuid not in self._tracking_child_tracked_items:
+            return  # deferred or waiting on a cycle: not linked, and its tree lock may not be held
+        desired = value._tracking_any_parent_locks()
+        if desired == value._tracking_locked:
+            return
+        with _TreeLockHold(value):
+            if desired:
+                _run_lock_notifications(value, value._tracking_lock_flags(set()), "lock()")
+            else:
+                value._tracking_unlock_unchecked()
 
     def _tracking_release_child(self, item: Any, relocate: bool = True) -> None:
         """Unlink a child no attribute holds, or relocate it if one still does.
@@ -328,10 +421,13 @@ class TrackedAttr(TrackBase):
         """
         ctx = _call_context(self)
         converted = self._tracking_convert_value(value, attribute_name)
+        moves = self._tracking_store_moves_lock(attribute_name, converted)
         self._tracking_link_stored_value(converted, attribute_name)
         super().__setattr__(attribute_name, converted)
         self._tracking_recount_child(converted)
         self._tracking_original_values[attribute_name] = converted
+        if moves:
+            self._tracking_sync_held_child(converted)
         ctx.update(
             method=None,  # the entry carries no method
             action="start monitoring",
@@ -348,7 +444,9 @@ class TrackedAttr(TrackBase):
 
         If the attribute is not set yet, its name is registered straight away and
         the first assignment records the same ``start monitoring`` entry (and
-        raises ``RuntimeError`` while the whole object is locked). A declared
+        raises ``RuntimeError`` while the whole object is locked, unless the name is exempt).
+        On a locked object, a container that only exempt fields held is locked now if
+        this name is not exempt. A declared
         field that is still unset is left to its declared path: its first
         assignment records no entry.
 
@@ -671,9 +769,10 @@ class TrackedAttr(TrackBase):
         registered and not yet assigned, or deleted): its first assignment is
         then refused. A locked object raises
         ``RuntimeError`` on assignment to any monitored attribute, including one
-        added to monitoring after the lock. Locking is not counted: one
-        ``unlock`` undoes any number of ``lock`` calls. Every flag in the tree is
-        set and every entry recorded before an observer failure is raised.
+        added to monitoring after the lock, except a field in ``tracking_lock_exempt``,
+        which stays writable (and so does a container only exempt fields hold).
+        Locking is not counted: one ``unlock`` undoes any number of ``lock`` calls. Every
+        flag in the tree is set and every entry recorded before an observer failure is raised.
 
         Args:
             attribute_name: The name of the attribute to be locked.
@@ -702,7 +801,10 @@ class TrackedAttr(TrackBase):
         and goes from 0.4.0 at the earliest. The name is free for your own attribute:
         a field or attribute called ``lock`` shadows this method, and the package never
         calls it. A subclass that overrides it is not called by the package either;
-        override ``tracking_lock``.
+        override ``tracking_lock``, which is called when you call it and when the object is
+        attached to a parent that is already locked, not when a parent that already holds
+        the object is locked. To keep fields writable on a locked object, use
+        ``tracking_lock_exempt``.
 
         Args:
             attribute_name: See ``tracking_lock``.
@@ -742,8 +844,9 @@ class TrackedAttr(TrackBase):
             return []
         seen.add(id(self))
         pending: list[Callable[[], None]] = []
+        exempt = self._tracking_lock_exempt_fields
         for attribute in self._tracking_attributes_to_monitor:
-            if _held(self, attribute) is not _NOT_SET:
+            if attribute not in exempt and _held(self, attribute) is not _NOT_SET:
                 pending.extend(
                     (
                         yield from self._tracking_lock_attribute_flag_steps(
@@ -769,7 +872,9 @@ class TrackedAttr(TrackBase):
         ``tracking_unlock("name")`` is not refused: it clears that attribute's own lock, and
         leaves the attribute's value locked while another parent still locks it. If a
         parent locks this object, the object stays locked, so writes to the attribute
-        are still rejected.
+        are still rejected. Without a name it also clears a lock by name on an exempt field
+        (``tracking_lock_exempt``); with a name it makes an exempt field writable while the
+        whole object stays locked.
 
         Args:
             attribute_name: The name of the attribute to be unlocked.
@@ -873,7 +978,8 @@ class TrackedAttr(TrackBase):
 
         Raises:
             RuntimeError: If the attribute is locked, or the whole object is locked
-                (``tracking_lock()``), and the attribute is monitored. Nothing is stored or
+                (``tracking_lock()``) and the attribute is not in ``tracking_lock_exempt``,
+                and the attribute is monitored. Nothing is stored or
                 logged. An unmonitored attribute can still be assigned.
 
         """
@@ -916,14 +1022,14 @@ class TrackedAttr(TrackBase):
             # monitored list is only ever appended to, so a name that is not monitored
             # is a declared field being assigned for the first time. If monitored names
             # can ever be removed, this case needs its own handling again.
-            if self._tracking_is_locked_attribute(attribute_name) or self._tracking_locked:
+            if self._tracking_refuses_write(attribute_name):
                 raise RuntimeError(
                     f"{self.__class__.__name__}.{attribute_name} is locked and cannot be modified."
                 )
             self._tracking_start_declared_field(attribute_name, value)
             return
 
-        if self._tracking_is_locked_attribute(attribute_name) or self._tracking_locked:
+        if self._tracking_refuses_write(attribute_name):
             raise RuntimeError(
                 f"{self.__class__.__name__}.{attribute_name} is locked and cannot be modified."
             )
@@ -937,12 +1043,17 @@ class TrackedAttr(TrackBase):
         is_tracking = self._tracking_is_tracking_attribute(attribute_name)
         if is_tracking:
             value = self._tracking_convert_value(value, attribute_name)
+            moves = self._tracking_store_moves_lock(attribute_name, value)
             self._tracking_link_stored_value(value, attribute_name)
+        else:
+            moves = False
         super().__setattr__(attribute_name, value)
         if is_tracking:
             self._tracking_recount_child(value)
         if original_value is not value and original_value is not _NOT_SET:
             self._tracking_release_child(original_value)
+        if moves:
+            self._tracking_sync_held_child(value)
 
         if is_tracking:
             self._tracking_attribute_change("__setattr__", attribute_name, original_value, value)
@@ -959,7 +1070,8 @@ class TrackedAttr(TrackBase):
             attribute_name: The name of the attribute to delete.
 
         Raises:
-            RuntimeError: If a monitored attribute is locked, or the whole object is.
+            RuntimeError: If a monitored attribute is locked, or the whole object is and
+                the attribute is not in ``tracking_lock_exempt``.
 
         """
         monitored = self.__dict__.get("_tracking_attributes_to_monitor")
@@ -980,7 +1092,7 @@ class TrackedAttr(TrackBase):
 
         """
         ctx = _call_context(self)
-        if self._tracking_is_locked_attribute(attribute_name) or self._tracking_locked:
+        if self._tracking_refuses_write(attribute_name):
             raise RuntimeError(
                 f"{self.__class__.__name__}.{attribute_name} is locked and cannot be modified."
             )
