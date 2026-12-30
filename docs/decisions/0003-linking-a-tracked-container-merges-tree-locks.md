@@ -12,7 +12,7 @@ tags:
 
 ## Status
 
-Accepted. Amended by #228: point 4 links a waiting value once its cycle is broken. Amended by #225: points 5 to 7 describe merging lock groups with one pointer; unlinking no longer changes locks, a thread that owns both trees' locks merges them instead of getting `RuntimeError`, and a value made by a conversion hook is linked without waiting for a second lock. Amended by #272: point 3 lets a `TrackedAttr` exempt declared fields from a whole-object lock.
+Accepted. Amended by #228: point 4 links a waiting value once its cycle is broken. Amended by #225: points 5 to 7 describe merging lock groups with one pointer; unlinking no longer changes locks, a thread that owns both trees' locks merges them instead of getting `RuntimeError`, and a value made by a conversion hook is linked without waiting for a second lock. Amended by #272: point 3 lets a `TrackedAttr` exempt declared fields from a whole-object lock. Amended by #275: the whole-object lock and unlock walks of a `TrackedAttr` also visit a child no field holds, as the rule in point 3 says.
 
 ## Decision
 

@@ -862,6 +862,11 @@ class TrackedAttr(TrackBase):
                         )
                     )
                 )
+        # A child attached with ``tracking_parent=`` and held by no field is locked too.
+        for key in list(self._tracking_child_tracked_items):
+            child = self._tracking_child_tracked_items[key]["item"]
+            if not self._tracking_holding_names(child):
+                pending.extend((yield child._tracking_lock_flag_steps(seen)))
         self._tracking_locked = True
         pending.append(
             partial(self._tracking_create_change_locked, action="lock", method="lock", _skip=seen)
@@ -963,6 +968,12 @@ class TrackedAttr(TrackBase):
                     )
                 )
             )
+        # A child attached with ``tracking_parent=`` and held by no field, unless another
+        # parent still locks it.
+        for key in list(self._tracking_child_tracked_items):
+            child = self._tracking_child_tracked_items[key]["item"]
+            if not self._tracking_holding_names(child) and not child._tracking_any_parent_locks():
+                pending.extend((yield child._tracking_unlock_flag_steps(seen)))
         pending.append(partial(self._tracking_create_change_locked, action="unlock", _skip=seen))
         return pending
 

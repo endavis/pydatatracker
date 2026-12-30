@@ -24,6 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `AttributeError`. It is now created locked, as a `TrackedDict` or `TrackedList` is. A constructor
   that fails after linking to its parent now removes the link, so the parent keeps no half-built
   child (#274).
+- A whole-object `tracking_lock()` or `tracking_unlock()` on a `TrackedAttr` now also locks and
+  unlocks a child attached with `tracking_parent=` that no field holds, as it does for a
+  `TrackedDict` or `TrackedList` parent. Before, a child attached before the lock stayed writable,
+  and one attached after it stayed locked after the unlock (#275).
 
 ## [0.3.0] - 2026-12-24
 

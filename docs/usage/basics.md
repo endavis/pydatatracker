@@ -422,7 +422,8 @@ else:
   a locked object unlocks it unless a parent locks it, as storing it into an unlocked object does.
   `tracking_lock("name")` on an exempt field locks the container for as long as the name is locked.
 - **Attached children.** A child attached with `tracking_parent=` that no field holds is locked
-  when it is attached after the whole-object lock, whatever its `tracking_location`, and is
+  by the whole-object lock, whether it was attached before or after it, whatever its
+  `tracking_location`. Unlocking the object unlocks it unless another parent locks it. It is
   unlocked when it is stored in an exempt field.
 - **Parent locks.** The exemption applies the same way whether the object is attached to a parent
   before or after that parent is locked.
