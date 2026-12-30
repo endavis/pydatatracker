@@ -490,7 +490,12 @@ class TrackBase(
         # Link after construction so the parent never sees this child's own
         # construction entries.
         if tracking_parent is not None:
-            tracking_parent._tracking_add_child_tracked_item(tracking_location, self)
+            try:
+                tracking_parent._tracking_add_child_tracked_item(tracking_location, self)
+            except BaseException:
+                # A constructor that fails leaves no link on the parent.
+                tracking_parent._tracking_remove_child_tracked_item(self)
+                raise
 
     def _tracking_debug(self, message: str) -> None:
         """Log a debug message if debugging is enabled.

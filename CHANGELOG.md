@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `tracking_lock`: an override of it is called when you call it and when an object is attached to a
   parent that is already locked, but not when a parent that already holds the object is locked
   (#272).
+- Creating a `TrackedAttr` with `tracking_parent=` set to a locked container raised
+  `AttributeError`. It is now created locked, as a `TrackedDict` or `TrackedList` is. A constructor
+  that fails after linking to its parent now removes the link, so the parent keeps no half-built
+  child (#274).
 
 ## [0.3.0] - 2026-12-24
 

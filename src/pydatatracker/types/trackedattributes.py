@@ -177,6 +177,13 @@ class TrackedAttr(TrackBase):
             None
 
         """
+        # Set before TrackBase.__init__: linking to a locked parent locks this object, and
+        # the lock walk reads this state.
+        self._tracking_attributes_to_monitor: list[str] = []
+        self._tracking_locked_attributes: set[str] = set()
+        self._tracking_original_values: dict[str, Any] = {}
+        self._tracking_pending_monitor: set[str] = set()
+        self._tracking_deleted_attributes: set[str] = set()
         TrackBase.__init__(
             self,
             tracking_name=tracking_name,
@@ -189,14 +196,15 @@ class TrackedAttr(TrackBase):
             tracking_max_changes=tracking_max_changes,
             tracking_delimiter=".",
         )
-        self._tracking_attributes_to_monitor: list[str] = []
-        self._tracking_locked_attributes: set[str] = set()
-        self._tracking_original_values: dict[str, Any] = {}
-        self._tracking_pending_monitor: set[str] = set()
-        self._tracking_deleted_attributes: set[str] = set()
-        for name in self._tracking_declared_fields:
-            if name in self.__dict__ or _held(type(self), name) is not _NOT_SET:
-                self._tracking_start_declared_field(name, getattr(self, name))
+        try:
+            for name in self._tracking_declared_fields:
+                if name in self.__dict__ or _held(type(self), name) is not _NOT_SET:
+                    self._tracking_start_declared_field(name, getattr(self, name))
+        except BaseException:
+            # A constructor that fails leaves no link on the parent.
+            if tracking_parent is not None:
+                tracking_parent._tracking_remove_child_tracked_item(self)
+            raise
 
     def _tracking_start_declared_field(self, attribute_name: str, value: Any) -> None:
         """Begin monitoring a declared field without recording an entry.
