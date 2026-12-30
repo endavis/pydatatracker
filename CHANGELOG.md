@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-30
+
 ### Changed
 
 - A write costs about as much as in 0.2.1 again (#280). Median of 11 alternating runs, Python
