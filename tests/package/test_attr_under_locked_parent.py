@@ -45,3 +45,35 @@ def test_failed_constructor_leaves_no_link(kind: Any) -> None:  # noqa: ANN401  
     with pytest.raises(ValueError, match="observer"):
         kind(tracking_parent=parent)
     assert len(parent._tracking_child_tracked_items) == 0
+
+
+class _Defaulted(TrackedAttr):
+    """A declared field whose class-level default is a list this class converts."""
+
+    tracking_fields: ClassVar[tuple[str, ...]] = ("a",)
+    a: Any = [1]  # noqa: RUF012  # a deliberate class-level default
+
+
+class _FailingDefault(_Defaulted):
+    """The conversion of the default raises inside the declared-field loop."""
+
+    def _tracking_convert_to_trackable(self, *args: Any, **kwargs: Any) -> Any:  # noqa: ANN401  # mirrors the base
+        raise ValueError("convert")
+
+
+@pytest.mark.parametrize("locked", [False, True])
+def test_failing_declared_field_leaves_no_link(locked: bool) -> None:
+    parent: TrackedList = TrackedList([])
+    if locked:
+        parent.tracking_lock()
+    with pytest.raises(ValueError, match="convert"):
+        _FailingDefault(tracking_parent=parent, tracking_auto_convert=True)
+    assert len(parent._tracking_child_tracked_items) == 0
+
+
+def test_class_default_under_locked_parent_is_locked_and_kept() -> None:
+    parent = _locked_parent()
+    child = _Defaulted(tracking_parent=parent)
+    assert child._tracking_locked is True
+    assert child.a == [1]
+    assert len(parent._tracking_child_tracked_items) == 1
