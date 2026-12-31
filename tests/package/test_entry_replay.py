@@ -32,7 +32,7 @@ pytestmark = pytest.mark.property
 _SLICE_TEXT = re.compile(r"slice\((.*), (.*), (.*)\)")
 
 
-def _literal(text: str | None) -> Any:  # noqa: ANN401  # any literal
+def _literal(text: str | None) -> Any:
     assert text is not None
     return ast.literal_eval(text)
 
@@ -44,7 +44,7 @@ def _parse_slice(location: str) -> slice:
     return slice(*(ast.literal_eval(part) for part in match.groups()))
 
 
-def _same(left: Any, right: Any) -> bool:  # noqa: ANN401  # any value
+def _same(left: Any, right: Any) -> bool:
     """Equal, and of the same type all the way down (``True`` is not ``1``)."""
     if type(left) is not type(right):
         return False
@@ -57,7 +57,7 @@ def _same(left: Any, right: Any) -> bool:  # noqa: ANN401  # any value
     return bool(left == right)
 
 
-def _same_top(left: Any, right: Any) -> bool:  # noqa: ANN401  # any value
+def _same_top(left: Any, right: Any) -> bool:
     """Equal, with the same type for the container and for each item held directly.
 
     A write of an equal value of the same type records nothing (``[1]`` over ``[True]`` is
@@ -535,7 +535,7 @@ def test_a_replaced_none_is_recorded_as_the_old_value() -> None:
 # -- values read back ----------------------------------------------------------------------
 
 
-def _recorded(value: Any) -> list[ChangeLogEntry]:  # noqa: ANN401  # any literal
+def _recorded(value: Any) -> list[ChangeLogEntry]:
     tracked_dict = TrackedDict({"k": "sentinel"})
     tracked_dict["k"] = value
     tracked_list = TrackedList(["sentinel"])
@@ -552,7 +552,7 @@ def _recorded(value: Any) -> list[ChangeLogEntry]:  # noqa: ANN401  # any litera
 
 @given(value=_LITERALS)
 def test_a_recorded_literal_reads_back_equal_and_of_the_same_type(
-    value: Any,  # noqa: ANN401  # any literal
+    value: Any,
 ) -> None:
     for entry in _recorded(value):
         assert _same(_literal(entry.value), value)
@@ -563,7 +563,7 @@ def test_a_recorded_literal_reads_back_equal_and_of_the_same_type(
     "value",
     [1, True, 1.0, "1", None, "None", "", [1, 2], "[1, 2]", (1,), {"a": 1}, "it's", 'a"b', "\n"],
 )
-def test_similar_values_record_different_text(value: Any) -> None:  # noqa: ANN401  # any literal
+def test_similar_values_record_different_text(value: Any) -> None:
     seen: dict[str, Any] = {}
     for candidate in (1, True, 1.0, "1", None, "None", "", [1, 2], "[1, 2]", (1,), {"a": 1}):
         tracked = TrackedDict({"k": "sentinel"})

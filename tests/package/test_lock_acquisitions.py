@@ -17,7 +17,7 @@ class _CountingLock:
         self._lock = threading.RLock()
         self.count = 0
 
-    def acquire(self, *args: Any, **kwargs: Any) -> bool:  # noqa: ANN401  # stand-in for threading.Lock.acquire, which takes any args
+    def acquire(self, *args: Any, **kwargs: Any) -> bool:
         self.count += 1
         return self._lock.acquire(*args, **kwargs)
 
@@ -34,13 +34,13 @@ class _CountingLock:
         self.release()
 
 
-def _install(node: Any, lock: _CountingLock) -> None:  # noqa: ANN401  # accepts any tracked container type
+def _install(node: Any, lock: _CountingLock) -> None:
     node._tracking_tree_lock = lock
     for child in node._tracking_child_tracked_items.values():
         _install(child["item"], lock)
 
 
-def _counting(node: Any) -> _CountingLock:  # noqa: ANN401  # accepts any tracked container type
+def _counting(node: Any) -> _CountingLock:
     lock = _CountingLock()
     _install(node, lock)
     return lock
@@ -154,7 +154,7 @@ def test_standalone_track_changes_runs_under_lock() -> None:
     assert lock.count >= 1
 
 
-def _plain_type() -> Any:  # noqa: ANN401  # returns a freshly decorated TrackedDict subclass
+def _plain_type() -> Any:
     """Define the decorated class during the calling test, so mutmut credits the test."""
 
     class _Plain(TrackedDict):

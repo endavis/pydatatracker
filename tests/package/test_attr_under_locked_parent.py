@@ -27,7 +27,7 @@ def _locked_parent() -> TrackedList:
 
 
 @pytest.mark.parametrize("kind", [Plain, Fielded, TrackedDict, TrackedList])
-def test_created_under_locked_parent_is_locked(kind: Any) -> None:  # noqa: ANN401  # any tracked class
+def test_created_under_locked_parent_is_locked(kind: Any) -> None:
     parent = _locked_parent()
     child = kind(tracking_parent=parent)
     assert child._tracking_locked is True
@@ -39,7 +39,7 @@ def _boom(entry: ChangeLogEntry) -> None:
 
 
 @pytest.mark.parametrize("kind", [Plain, Fielded, TrackedDict, TrackedList])
-def test_failed_constructor_leaves_no_link(kind: Any) -> None:  # noqa: ANN401  # any tracked class
+def test_failed_constructor_leaves_no_link(kind: Any) -> None:
     parent = _locked_parent()
     parent.tracking_add_observer(_boom)
     with pytest.raises(ValueError, match="observer"):
@@ -57,7 +57,7 @@ class _Defaulted(TrackedAttr):
 class _FailingDefault(_Defaulted):
     """The conversion of the default raises inside the declared-field loop."""
 
-    def _tracking_convert_to_trackable(self, *args: Any, **kwargs: Any) -> Any:  # noqa: ANN401  # mirrors the base
+    def _tracking_convert_to_trackable(self, *args: Any, **kwargs: Any) -> Any:
         raise ValueError("convert")
 
 

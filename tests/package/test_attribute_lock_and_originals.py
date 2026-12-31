@@ -31,7 +31,7 @@ class Added(TrackedAttr):
         self.tracking_add_attribute_to_monitor("late")
 
 
-def _pickle_round_trip(obj: Any) -> Any:  # noqa: ANN401  # any tracked object
+def _pickle_round_trip(obj: Any) -> Any:
     return pickle.loads(pickle.dumps(obj))
 
 
@@ -39,7 +39,7 @@ COPIES: list[Callable[[Any], Any]] = [copy.copy, copy.deepcopy, _pickle_round_tr
 COPY_IDS = ["copy", "deepcopy", "pickle"]
 
 
-def _actions(obj: Any) -> list[str]:  # noqa: ANN401  # any tracked object
+def _actions(obj: Any) -> list[str]:
     return [c.extra["action"] for c in obj.tracking_changes()]
 
 

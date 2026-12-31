@@ -28,9 +28,9 @@ class HookDict(TrackedDict):
 
     def __init__(
         self,
-        *args: Any,  # noqa: ANN401  # forwarded to the container's constructor
+        *args: Any,
         target: TrackBase | None = None,
-        **kwargs: Any,  # noqa: ANN401  # forwarded to the container's constructor
+        **kwargs: Any,
     ) -> None:
         self.target = target
         self.calls: list[object] = []
@@ -52,9 +52,9 @@ class HookList(TrackedList):
 
     def __init__(
         self,
-        *args: Any,  # noqa: ANN401  # forwarded to the container's constructor
+        *args: Any,
         target: TrackBase | None = None,
-        **kwargs: Any,  # noqa: ANN401  # forwarded to the container's constructor
+        **kwargs: Any,
     ) -> None:
         self.target = target
         self.calls: list[object] = []
@@ -145,7 +145,7 @@ _SHAPES: list[tuple[str, str]] = (
 _IDS = [f"{kind}-{name}" for kind, name in _SHAPES]
 
 
-def _make_owner(kind: str, target: TrackBase | None) -> Any:  # noqa: ANN401  # one of three types
+def _make_owner(kind: str, target: TrackBase | None) -> Any:
     """Return a hooked container of ``kind`` whose hook makes ``target``."""
     if kind == "dict":
         return HookDict(target=target)
@@ -163,7 +163,7 @@ def _shape(kind: str, name: str) -> Callable[[Any], object]:
     return shapes[name]
 
 
-def _calls_of(owner: Any) -> int:  # noqa: ANN401  # one of three types
+def _calls_of(owner: Any) -> int:
     return sum(1 for call in owner.calls if call == SENTINEL)
 
 
@@ -245,7 +245,7 @@ def lock_watch(monkeypatch: pytest.MonkeyPatch) -> list[str]:
             violations.append("waits for a tree lock while holding another")
         return original_acquire(self, blocking, timeout)
 
-    def acquire_node(node: Any) -> Any:  # noqa: ANN401  # any tracked container
+    def acquire_node(node: Any) -> Any:
         group = node._tracking_tree_lock
         if group.owner not in (None, threading.get_ident()) and holds_other(group):
             violations.append("waits for a node's tree lock while holding another")
@@ -269,14 +269,14 @@ def lock_watch(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 def _watch_settle(
     monkeypatch: pytest.MonkeyPatch,
-    owner: Any,  # noqa: ANN401  # any hooked container
+    owner: Any,
 ) -> tuple[threading.Event, dict[str, Any]]:
     """Make the first settle signal, and record what the thread holds when it starts."""
     settling = threading.Event()
     seen: dict[str, Any] = {}
     original = TrackBase._tracking_settle_link
 
-    def settle(self: TrackBase, record: Any) -> None:  # noqa: ANN401  # a _DeferredLink
+    def settle(self: TrackBase, record: Any) -> None:
         seen.setdefault("owned", _lock_owned(owner._tracking_tree_lock))
         settling.set()
         original(self, record)
@@ -333,7 +333,7 @@ def test_a_free_tree_is_linked_inside_the_mutation_without_deferring(
     _foreign_root, foreign = _tree_with()
     owner = _make_owner(kind, foreign)
 
-    def never(self: TrackBase, record: Any) -> None:  # noqa: ANN401  # a _DeferredLink
+    def never(self: TrackBase, record: Any) -> None:
         raise AssertionError("a free tree must not be deferred")
 
     monkeypatch.setattr(TrackBase, "_tracking_settle_link", never)
@@ -556,7 +556,7 @@ def test_a_declared_field_set_before_construction_links_without_a_second_wait(
     class Early(TrackedAttr):
         tracking_fields = ("field",)
 
-        def __init__(self, **kwargs: Any) -> None:  # noqa: ANN401  # forwarded
+        def __init__(self, **kwargs: Any) -> None:
             self.field = foreign
             super().__init__(**kwargs)
 
@@ -683,7 +683,7 @@ def test_a_value_removed_before_the_link_is_settled_is_never_linked(
     original = TrackBase._tracking_settle_link
     removed = threading.Event()
 
-    def settle(self: TrackBase, record: Any) -> None:  # noqa: ANN401  # a _DeferredLink
+    def settle(self: TrackBase, record: Any) -> None:
         # Another call took the value out again before the thread was free to link it.
         owner.pop()
         removed.set()
@@ -743,14 +743,14 @@ def test_a_link_that_fails_to_settle_does_not_hold_back_the_next(
     targets = {"first": first, "second": second}
 
     class TwoTargets(TrackedList):
-        def tracking_convert_item(self, value: Any, location: object = "") -> object:  # noqa: ANN401  # any stored value
+        def tracking_convert_item(self, value: Any, location: object = "") -> object:
             return targets[value]
 
     owner = TwoTargets()
     original = TrackBase._tracking_settle_link
     settling = threading.Event()
 
-    def settle(self: TrackBase, record: Any) -> None:  # noqa: ANN401  # a _DeferredLink
+    def settle(self: TrackBase, record: Any) -> None:
         settling.set()
         if record.child is first:
             raise ValueError("cannot link")

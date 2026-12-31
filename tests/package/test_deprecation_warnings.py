@@ -63,7 +63,7 @@ def test_defining_both_names_warns_that_the_old_one_is_ignored() -> None:
 
 def test_a_mixin_with_an_old_hook_name_is_named_and_used() -> None:
     class Mixin:
-        def _tracking_convert_item(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # hook
+        def _tracking_convert_item(self, value: Any, location: Any = "") -> Any:
             return f"mixin {value}"
 
     with pytest.warns(DeprecationWarning) as caught:
@@ -77,7 +77,7 @@ def test_a_mixin_with_an_old_hook_name_is_named_and_used() -> None:
     )
 
     class Derived(Mixed):
-        def tracking_convert_item(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # hook
+        def tracking_convert_item(self, value: Any, location: Any = "") -> Any:
             return super()._tracking_convert_item(value, location) + "!"
 
     assert Mixed(a=1) == {"a": "mixin 1"}

@@ -98,7 +98,7 @@ def _machine_settings(machine: type[RuleBasedStateMachine]) -> settings:
     )
 
 
-def _outcome(call: Callable[[Any], Any], target: Any) -> tuple[str, Any]:  # noqa: ANN401  # any container
+def _outcome(call: Callable[[Any], Any], target: Any) -> tuple[str, Any]:
     """Run ``call(target)`` and return its result, or the type of the exception."""
     try:
         return ("ok", call(target))
@@ -106,7 +106,7 @@ def _outcome(call: Callable[[Any], Any], target: Any) -> tuple[str, Any]:  # noq
         return ("raised", type(exc))
 
 
-def _linked_children(container: Any) -> dict[int, tuple[Any, int]]:  # noqa: ANN401  # any tracked container
+def _linked_children(container: Any) -> dict[int, tuple[Any, int]]:
     """Return ``{id(child): (location, occurrence count)}`` for every linked child.
 
     The only place the oracle tests read private bookkeeping.
@@ -137,17 +137,17 @@ class _OracleMachine(RuleBasedStateMachine):
     def held_values(self) -> list[Any]:
         raise NotImplementedError
 
-    def snapshot(self) -> Any:  # noqa: ANN401  # a copy of whichever builtin
+    def snapshot(self) -> Any:
         raise NotImplementedError
 
     def positions(self) -> list[Any]:
         raise NotImplementedError
 
-    def at(self, container: Any, position: Any) -> Any:  # noqa: ANN401  # any container and position
+    def at(self, container: Any, position: Any) -> Any:
         raise NotImplementedError
 
     # -- values
-    def build(self, spec: Spec) -> Any:  # noqa: ANN401  # any value
+    def build(self, spec: Spec) -> Any:
         kind, arg = spec
         if kind == "s":
             return arg
@@ -178,13 +178,13 @@ class _OracleMachine(RuleBasedStateMachine):
             assert recorded >= 1
 
     # -- children and forwarding
-    def poke(self, child: Any, number: int) -> None:  # noqa: ANN401  # either container
+    def poke(self, child: Any, number: int) -> None:
         if isinstance(child, list):
             child.append(number)
         else:
             child["p"] = number
 
-    def check_forwarding(self, child: Any, position: Any, twin: Any = None) -> None:  # noqa: ANN401  # either container
+    def check_forwarding(self, child: Any, position: Any, twin: Any = None) -> None:
         """Change ``child`` and check what the parent saw."""
         held = position is not None
         changes = len(self.tracked.tracking_changes())
@@ -205,7 +205,7 @@ class _OracleMachine(RuleBasedStateMachine):
         reported = str(entries[-1].extra["location"])
         assert any(reported.startswith(str(candidate)) for candidate in self.acceptable(position))
 
-    def acceptable(self, position: Any) -> list[Any]:  # noqa: ANN401  # index or key
+    def acceptable(self, position: Any) -> list[Any]:
         """Return the positions a held child's forwarded location may start with."""
         return [position]
 
@@ -276,20 +276,20 @@ class _OracleMachine(RuleBasedStateMachine):
             assert self.at(self.tracked, location) is self.at(self.tracked, held[child])
             self.check_first_position(location, held[child])
 
-    def check_first_position(self, location: Any, first: Any) -> None:  # noqa: ANN401  # index or key
+    def check_first_position(self, location: Any, first: Any) -> None:
         """Check the location a child reports against its first holder."""
         raise NotImplementedError
 
-    def first_holder(self, position: Any) -> Any:  # noqa: ANN401  # index or key
+    def first_holder(self, position: Any) -> Any:
         """Return the position a child held at ``position`` is expected to forward as."""
         return position
 
 
 class _ListMachine(_OracleMachine):
-    def check_first_position(self, location: Any, first: Any) -> None:  # noqa: ANN401  # an index
+    def check_first_position(self, location: Any, first: Any) -> None:
         assert location == first
 
-    def first_holder(self, position: Any) -> Any:  # noqa: ANN401  # an index
+    def first_holder(self, position: Any) -> Any:
         child = self.at(self.tracked, position)
         return next(
             candidate for candidate in self.positions() if self.at(self.tracked, candidate) is child
@@ -311,7 +311,7 @@ class _ListMachine(_OracleMachine):
     def positions(self) -> list[Any]:
         return list(range(len(self.oracle)))
 
-    def at(self, container: Any, position: Any) -> Any:  # noqa: ANN401  # any container and position
+    def at(self, container: Any, position: Any) -> Any:
         return list.__getitem__(container, position)
 
     def only_ints(self) -> bool:
@@ -395,10 +395,10 @@ class _ListMachine(_OracleMachine):
 
 
 class _DictMachine(_OracleMachine):
-    def check_first_position(self, location: Any, first: Any) -> None:  # noqa: ANN401  # a key
+    def check_first_position(self, location: Any, first: Any) -> None:
         """A dict child reports a key that holds it, not necessarily the first."""
 
-    def acceptable(self, position: Any) -> list[Any]:  # noqa: ANN401  # a key
+    def acceptable(self, position: Any) -> list[Any]:
         child = self.at(self.tracked, position)
         return [key for key in self.positions() if self.at(self.tracked, key) is child]
 
@@ -420,11 +420,11 @@ class _DictMachine(_OracleMachine):
     def positions(self) -> list[Any]:
         return list(self.oracle)
 
-    def at(self, container: Any, position: Any) -> Any:  # noqa: ANN401  # any container and position
+    def at(self, container: Any, position: Any) -> Any:
         return dict.__getitem__(container, position)
 
     @staticmethod
-    def key(spec: Spec) -> Any:  # noqa: ANN401  # hashable or not
+    def key(spec: Spec) -> Any:
         return spec[1] if spec[0] == "h" else []
 
     def merged(self, pairs: list[tuple[Spec, Spec]]) -> list[tuple[Any, Spec]]:

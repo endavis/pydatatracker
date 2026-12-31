@@ -12,7 +12,7 @@ from pydatatracker import TrackedAttr, TrackedDict, TrackedList
 from pydatatracker.types._trackbase import _TRACKING_RUNTIME_KEYS, TrackBase
 
 
-def _pickle_round_trip(obj: Any) -> Any:  # noqa: ANN401  # round-trips any tracked object
+def _pickle_round_trip(obj: Any) -> Any:
     return pickle.loads(pickle.dumps(obj))
 
 
@@ -24,7 +24,7 @@ IDS = ["copy", "deepcopy", "pickle"]
 class RequiredArgDict(TrackedDict):
     """Required ctor arg and a keyword-only extra; ``__init__`` must not be called."""
 
-    def __init__(self, required: str, *, extra: int = 0, **kwargs: Any) -> None:  # noqa: ANN401  # forwards arbitrary tracking kwargs
+    def __init__(self, required: str, *, extra: int = 0, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self.required = required
         self.extra = extra
@@ -62,7 +62,7 @@ class PlainAttr(TrackedAttr):
         self.tracking_add_attribute_to_monitor("a")
 
 
-def _actions(obj: Any) -> list[str]:  # noqa: ANN401  # accepts any tracked object
+def _actions(obj: Any) -> list[str]:
     return [c.extra["action"] for c in obj.tracking_changes()]
 
 
@@ -200,7 +200,7 @@ def test_observers_are_not_copied(duplicate: Callable[[Any], Any]) -> None:
     calls: list[Any] = []
 
     class Holder:
-        def method(self, entry: Any) -> None:  # noqa: ANN401  # entry type is irrelevant to the test
+        def method(self, entry: Any) -> None:
             calls.append(entry)
 
     holder = Holder()
@@ -396,7 +396,7 @@ _KINDS: dict[str, Callable[[], Any]] = {
 }
 
 
-def _hold(parent: Any, child: Any, twice: bool) -> None:  # noqa: ANN401  # any node kind
+def _hold(parent: Any, child: Any, twice: bool) -> None:
     """Store ``child`` in ``parent``, once or twice."""
     if isinstance(parent, TrackedDict):
         parent["k"] = child
@@ -420,7 +420,7 @@ def _ring(kinds: list[str], twice: bool = False) -> list[Any]:
     return nodes
 
 
-def _step(node: Any) -> Any:  # noqa: ANN401  # follows the first edge out of any node kind
+def _step(node: Any) -> Any:
     if isinstance(node, TrackedDict):
         return node["k"]
     if isinstance(node, TrackedList):
@@ -452,7 +452,7 @@ def _links(nodes: list[Any]) -> dict[tuple[int, int], int]:
     return found
 
 
-def _lock_is_free(node: Any) -> bool:  # noqa: ANN401  # any node kind
+def _lock_is_free(node: Any) -> bool:
     """Return True if another thread can take the node's tree lock (nothing holds it)."""
     taken: list[bool] = []
 
@@ -468,12 +468,12 @@ def _lock_is_free(node: Any) -> bool:  # noqa: ANN401  # any node kind
     return taken == [True]
 
 
-def _own_history(node: Any) -> list[str]:  # noqa: ANN401  # any node kind
+def _own_history(node: Any) -> list[str]:
     """Return the actions a restored node holds: its own ``init`` entry, if it records one."""
     return ["init"] if node._tracking_record_init else []
 
 
-def _change(node: Any) -> None:  # noqa: ANN401  # any node kind
+def _change(node: Any) -> None:
     if isinstance(node, TrackedDict):
         node["extra"] = 1
     elif isinstance(node, TrackedList):
@@ -482,7 +482,7 @@ def _change(node: Any) -> None:  # noqa: ANN401  # any node kind
         node.n += 1
 
 
-def _drop_closing(node: Any) -> None:  # noqa: ANN401  # any node kind
+def _drop_closing(node: Any) -> None:
     """Remove every stored value from ``node``."""
     if isinstance(node, TrackedDict | TrackedList):
         node.clear()

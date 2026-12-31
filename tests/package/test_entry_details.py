@@ -111,7 +111,7 @@ def test_writing_to_an_entry_says_what_is_refused() -> None:
 
 @pytest.mark.parametrize("make", [view, lambda: ChangeLogEntry("x")], ids=["view", "entry"])
 @pytest.mark.parametrize("name", ["nope", "x", "_private"])
-def test_an_unknown_attribute_is_named(make: Any, name: str) -> None:  # noqa: ANN401  # either maker
+def test_an_unknown_attribute_is_named(make: Any, name: str) -> None:
     entry = make()
     assert not hasattr(entry, name)
     with pytest.raises(AttributeError) as info:

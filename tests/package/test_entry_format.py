@@ -704,7 +704,7 @@ def _attribute_names(entry: ChangeLogEntry) -> set[str]:
     return {name for name in ChangeLogEntry.__slots__ if name[0] != "_" and hasattr(entry, name)}
 
 
-def _entry(**kwargs: Any) -> ChangeLogEntry:  # noqa: ANN401  # any entry field
+def _entry(**kwargs: Any) -> ChangeLogEntry:
     return ChangeLogEntry("obj", capture_stack=False, actor="tester", **kwargs)
 
 
@@ -833,7 +833,7 @@ def test_old_value_is_listed_after_value() -> None:
     ("location", "text"),
     [("0,1,2", "0,1,2"), ("", ""), (None, "None"), (3, "3"), ("k", "k")],
 )
-def test_format_data_shows_every_location(location: Any, text: str) -> None:  # noqa: ANN401  # any key
+def test_format_data_shows_every_location(location: Any, text: str) -> None:
     assert _entry(action="add", location=location).format_data("location", 10) == [
         f"Location          : {text}"
     ]

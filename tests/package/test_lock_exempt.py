@@ -22,7 +22,7 @@ class Line(TrackedAttr):
     text: Any
     sent: Any
 
-    def __init__(self, **kwargs: Any) -> None:  # noqa: ANN401  # forwarded
+    def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self.text = "a"
         self.sent = False
@@ -88,11 +88,11 @@ class Setter(TrackedAttr):
         super().__init__(tracking_auto_convert=True)
 
     @property
-    def log(self) -> Any:  # noqa: ANN401  # any stored value
+    def log(self) -> Any:
         return self.__dict__.get("log")
 
     @log.setter
-    def log(self, value: Any) -> None:  # noqa: ANN401  # any stored value
+    def log(self, value: Any) -> None:
         if Setter.fail:
             raise ValueError("refused")
         self.__dict__["log"] = value
@@ -109,7 +109,7 @@ class Converting(TrackedAttr):
     def __init__(self) -> None:
         super().__init__(tracking_auto_convert=True)
 
-    def _tracking_convert_value(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # any
+    def _tracking_convert_value(self, value: Any, location: Any = "") -> Any:
         if Converting.fail:
             raise ValueError("no conversion")
         return super()._tracking_convert_value(value, location)
@@ -125,26 +125,26 @@ class Outer(TrackedAttr):
         super().__init__(tracking_auto_convert=True)
 
 
-def actions(obj: Any) -> list[str]:  # noqa: ANN401  # any tracked object
+def actions(obj: Any) -> list[str]:
     return [c.extra["action"] for c in obj.tracking_changes()]
 
 
-def locks(obj: Any) -> int:  # noqa: ANN401  # any tracked object
+def locks(obj: Any) -> int:
     return sum(1 for a in actions(obj) if a in {"lock", "unlock"})
 
 
-def box_with(**fields: Any) -> Box:  # noqa: ANN401  # any value
+def box_with(**fields: Any) -> Box:
     box = Box()
     for name, value in fields.items():
         setattr(box, name, value)
     return box
 
 
-def is_locked(obj: Any) -> bool:  # noqa: ANN401  # any tracked object
+def is_locked(obj: Any) -> bool:
     return bool(obj._tracking_locked)
 
 
-def writable(node: Any) -> bool:  # noqa: ANN401  # any container
+def writable(node: Any) -> bool:
     try:
         node["probe"] = 1
     except RuntimeError:
@@ -518,7 +518,7 @@ def test_value_waiting_on_a_cycle_in_an_exempt_field_links_unlocked_once_broken(
 # --- copies and rollback ----------------------------------------------------------------------
 
 
-def _pickle_round_trip(obj: Any) -> Any:  # noqa: ANN401  # any tracked object
+def _pickle_round_trip(obj: Any) -> Any:
     # Safe: the test pickles its own objects.
     return pickle.loads(pickle.dumps(obj))
 

@@ -23,7 +23,7 @@ class Row(TrackedAttr):
     sent: Any
 
 
-def actions(node: Any) -> list[str]:  # noqa: ANN401  # any container
+def actions(node: Any) -> list[str]:
     return [entry.extra["action"] for entry in node.tracking_changes()]
 
 
@@ -78,7 +78,7 @@ def test_first_assignment_takes_the_tree_lock_once(monkeypatch: pytest.MonkeyPat
     taken: list[Any] = []
     real = _locks._acquire_node_lock
 
-    def counting(node: Any) -> Any:  # noqa: ANN401  # any node
+    def counting(node: Any) -> Any:
         taken.append(node)
         return real(node)
 
@@ -104,7 +104,7 @@ def test_first_assignment_runs_an_overridden_conversion_hook() -> None:
         tracking_fields: ClassVar[tuple[str, ...]] = ("n",)
         n: Any
 
-        def _tracking_convert_value(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # hook signature
+        def _tracking_convert_value(self, value: Any, location: Any = "") -> Any:
             return value * 2
 
     obj = Doubling()
@@ -125,11 +125,11 @@ def test_a_property_backed_field_whose_setter_changes_another_field() -> None:
             self.other = 0
 
         @property
-        def p(self) -> Any:  # noqa: ANN401  # test double
+        def p(self) -> Any:
             return self._p
 
         @p.setter
-        def p(self, value: Any) -> None:  # noqa: ANN401  # test double
+        def p(self, value: Any) -> None:
             self._p = value
             self.other = value
 
@@ -189,7 +189,7 @@ def test_scalar_change_runs_an_overridden_conversion_hook() -> None:
         tracking_fields: ClassVar[tuple[str, ...]] = ("n",)
         n: Any
 
-        def _tracking_convert_value(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # hook signature
+        def _tracking_convert_value(self, value: Any, location: Any = "") -> Any:
             return value * 2
 
     obj = Doubling()
@@ -233,7 +233,7 @@ def test_an_observer_added_by_a_hook_still_gets_the_entry() -> None:
     seen: list[ChangeLogEntry] = []
 
     class Hooked(TrackedDict[str, int]):
-        def tracking_convert_item(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # hook signature
+        def tracking_convert_item(self, value: Any, location: Any = "") -> Any:
             self.tracking_add_observer(seen.append)
             return value
 
@@ -246,7 +246,7 @@ def test_a_parent_added_by_a_hook_still_gets_the_entry() -> None:
     parent: TrackedList[Any] = TrackedList(tracking_record_init=False)
 
     class Hooked(TrackedDict[str, int]):
-        def tracking_convert_item(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # hook signature
+        def tracking_convert_item(self, value: Any, location: Any = "") -> Any:
             if self not in [c["item"] for c in parent._tracking_child_tracked_items.values()]:
                 parent.append(self)
             return value
@@ -258,7 +258,7 @@ def test_a_parent_added_by_a_hook_still_gets_the_entry() -> None:
 
 def test_a_change_made_by_a_hook_keeps_the_history_order() -> None:
     class Hooked(TrackedDict[str, int]):
-        def tracking_convert_item(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # hook signature
+        def tracking_convert_item(self, value: Any, location: Any = "") -> Any:
             if location == "outer":
                 self["inner"] = 0
             return value
@@ -287,7 +287,7 @@ def test_an_override_of_a_delivery_step_is_still_called_without_observers() -> N
     received: list[str] = []
 
     class Spy(TrackedList[int]):
-        def _tracking_receive_change(self, change_log_entry: ChangeLogEntry) -> Any:  # noqa: ANN401  # hook signature
+        def _tracking_receive_change(self, change_log_entry: ChangeLogEntry) -> Any:
             received.append(change_log_entry.extra["action"])
             return super()._tracking_receive_change(change_log_entry)
 
@@ -303,7 +303,7 @@ def test_a_body_that_raises_after_a_nested_change_cleans_up() -> None:
     seen: list[Any] = []
 
     class Picky(TrackedList[Any]):
-        def tracking_convert_item(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # hook signature
+        def tracking_convert_item(self, value: Any, location: Any = "") -> Any:
             if value == "bad":
                 self.append("nested")
                 raise ValueError("bad item")

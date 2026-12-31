@@ -20,7 +20,7 @@ from pydatatracker.types._locks import _TreeLockHold
 class HookList(TrackedList[Any]):
     """A list that runs the function it is given to store, and stores 0 in its place."""
 
-    def tracking_convert_item(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # hook
+    def tracking_convert_item(self, value: Any, location: Any = "") -> Any:
         if callable(value):
             value()
             return 0
@@ -31,16 +31,16 @@ def fail() -> None:
     raise ValueError("rejected")
 
 
-def linked(parent: Any, child: Any) -> bool:  # noqa: ANN401  # any containers
+def linked(parent: Any, child: Any) -> bool:
     return child._tracking_uuid in parent._tracking_child_tracked_items
 
 
-def count(parent: Any, child: Any) -> int:  # noqa: ANN401  # any containers
+def count(parent: Any, child: Any) -> int:
     held: int = parent._tracking_child_tracked_items[child._tracking_uuid]["count"]
     return held
 
 
-def waiting(parent: Any, child: Any) -> int:  # noqa: ANN401  # any containers
+def waiting(parent: Any, child: Any) -> int:
     tally: int = parent._tracking_unlinked_counts.get(id(child), 0)
     return tally
 
@@ -161,7 +161,7 @@ def test_undoing_a_value_linked_late_scans_once_at_the_end() -> None:
 
 def test_a_failed_call_keeps_the_place_a_hook_moved_a_child_to() -> None:
     class HookDict(TrackedDict[str, Any]):
-        def tracking_convert_item(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # hook
+        def tracking_convert_item(self, value: Any, location: Any = "") -> Any:
             if callable(value):
                 value()
             return value
@@ -329,7 +329,7 @@ def test_a_child_held_twice_is_reported_at_its_first_key(copied: bool) -> None:
     assert entry.path == ("a", "x")
 
 
-def _pickled(value: Any) -> Any:  # noqa: ANN401  # any container
+def _pickled(value: Any) -> Any:
     return pickle.loads(pickle.dumps(value))
 
 

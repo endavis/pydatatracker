@@ -23,7 +23,7 @@ class PlainEntry(ChangeLogEntry):
     pass
 
 
-def _entry(cls: type[ChangeLogEntry] = ChangeLogEntry, **kwargs: Any) -> ChangeLogEntry:  # noqa: ANN401  # any value
+def _entry(cls: type[ChangeLogEntry] = ChangeLogEntry, **kwargs: Any) -> ChangeLogEntry:
     return cls("u", capture_stack=False, action="add", **kwargs)
 
 
@@ -45,7 +45,7 @@ def test_a_subclass_overriding_setattr_still_gets_every_field() -> None:
     refused: list[str] = []
 
     class Loose(ChangeLogEntry):
-        def __setattr__(self, name: str, value: Any) -> None:  # noqa: ANN401  # any value
+        def __setattr__(self, name: str, value: Any) -> None:
             refused.append(name)
             object.__setattr__(self, name, value)
 
@@ -62,7 +62,7 @@ def test_a_subclass_overriding_setattr_still_gets_every_field() -> None:
 
 def test_a_subclass_overriding_init_still_gets_every_field() -> None:
     class Tagged(ChangeLogEntry):
-        def __init__(self, item_uuid: str, **kwargs: Any) -> None:  # noqa: ANN401  # any value
+        def __init__(self, item_uuid: str, **kwargs: Any) -> None:
             super().__init__(item_uuid, capture_stack=False, **kwargs)
 
     entry = Tagged("t", action="add", path=("k",))
@@ -131,7 +131,7 @@ def test_a_str_subclass_a_cut_value_and_a_non_tuple_path_behave_as_before(
 # --- tracking_create_change -------------------------------------------------------------------
 
 
-def _node(**kwargs: Any) -> TrackedDict[str, Any]:  # noqa: ANN401  # any value
+def _node(**kwargs: Any) -> TrackedDict[str, Any]:
     return TrackedDict(tracking_record_init=False, tracking_capture_stack=False, **kwargs)
 
 
@@ -229,7 +229,7 @@ def test_a_build_that_raises_leaves_no_open_scope() -> None:
     class Broken(TrackedDict[str, Any]):
         fail = True
 
-        def _tracking_build_change(self, **kwargs: Any) -> ChangeLogEntry:  # noqa: ANN401  # hook signature
+        def _tracking_build_change(self, **kwargs: Any) -> ChangeLogEntry:
             if self.fail:
                 raise ValueError("no entry")
             return super()._tracking_build_change(**kwargs)
@@ -249,11 +249,11 @@ def test_an_override_of_a_delivery_step_and_of_build_change_are_used() -> None:
     built: list[dict[str, Any]] = []
 
     class Spy(TrackedDict[str, Any]):
-        def _tracking_receive_change(self, change_log_entry: ChangeLogEntry) -> Any:  # noqa: ANN401  # hook signature
+        def _tracking_receive_change(self, change_log_entry: ChangeLogEntry) -> Any:
             received.append(change_log_entry.extra["action"])
             return super()._tracking_receive_change(change_log_entry)
 
-        def _tracking_build_change(self, **kwargs: Any) -> ChangeLogEntry:  # noqa: ANN401  # hook signature
+        def _tracking_build_change(self, **kwargs: Any) -> ChangeLogEntry:
             built.append(dict(kwargs))
             return super()._tracking_build_change(**kwargs)
 
@@ -286,7 +286,7 @@ HOOKS = [
 def _counting_subclass(base: type[Any], hook: str, calls: list[Any]) -> type[Any]:
     original = getattr(base, hook)
 
-    def override(self: Any, value: Any, *args: Any, **kwargs: Any) -> Any:  # noqa: ANN401  # hook signature
+    def override(self: Any, value: Any, *args: Any, **kwargs: Any) -> Any:
         calls.append(value)
         return original(self, value, *args, **kwargs)
 
@@ -318,7 +318,7 @@ def test_a_hook_patched_on_trackbase_after_class_creation_is_called(
     seen: list[Any] = []
     original = TrackBase.tracking_convert_item
 
-    def hook(self: TrackBase, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # hook signature
+    def hook(self: TrackBase, value: Any, location: Any = "") -> Any:
         seen.append(value)
         return original(self, value, location)
 
@@ -332,7 +332,7 @@ def test_an_overridden_convert_steps_runs_even_when_every_value_is_plain(base: t
     ran: list[bool] = []
 
     class Steps(base):  # type: ignore[misc]
-        def _tracking_convert_steps(self) -> Any:  # noqa: ANN401  # hook signature
+        def _tracking_convert_steps(self) -> Any:
             ran.append(True)
             return super()._tracking_convert_steps()
 
@@ -391,7 +391,7 @@ def test_an_int_or_str_subclass_takes_the_full_path() -> None:
     seen: list[Any] = []
 
     class Hooked(TrackedList[Any]):
-        def tracking_convert_item(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # hook signature
+        def tracking_convert_item(self, value: Any, location: Any = "") -> Any:
             seen.append(type(value))
             return super().tracking_convert_item(value, location)
 

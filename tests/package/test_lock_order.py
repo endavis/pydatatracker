@@ -16,7 +16,7 @@ class _LoggingLock:
         self._log = log
         self._lock = threading.RLock()
 
-    def acquire(self, *args: Any, **kwargs: Any) -> bool:  # noqa: ANN401  # stand-in for threading.RLock.acquire, which takes any args
+    def acquire(self, *args: Any, **kwargs: Any) -> bool:
         self._log.append(self.name)
         return self._lock.acquire(*args, **kwargs)
 

@@ -94,7 +94,7 @@ def test_raising_index_leaves_no_trace() -> None:
 
 
 def test_index_that_mutates_the_list_behaves_like_list() -> None:
-    def build(target: Any) -> Any:  # noqa: ANN401  # list or TrackedList
+    def build(target: Any) -> Any:
         class Mutating:
             def __index__(self) -> int:
                 target.append(99)
