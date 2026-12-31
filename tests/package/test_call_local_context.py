@@ -65,9 +65,9 @@ def test_nested_mutator_on_same_object_keeps_each_context() -> None:
     class Nesting(TrackedDict):
         def _tracking_store_item(
             self,
-            value: Any,  # noqa: ANN401  # mirrors the base signature
-            location: Any = "",  # noqa: ANN401  # mirrors the base signature
-        ) -> Any:  # noqa: ANN401  # mirrors the base signature
+            value: Any,
+            location: Any = "",
+        ) -> Any:
             if value == "outer":
                 self["inner"] = "side"  # a tracked call inside the outer call's body
             return super()._tracking_store_item(value, location)
@@ -164,7 +164,7 @@ class _WatchedLock:
         self._watch = watch
         self._asked = asked
 
-    def acquire(self, *args: Any, **kwargs: Any) -> bool:  # noqa: ANN401  # stand-in for RLock.acquire, which takes any args
+    def acquire(self, *args: Any, **kwargs: Any) -> bool:
         if threading.current_thread().name == self._watch:
             self._asked.set()
         return self._lock.acquire(*args, **kwargs)
@@ -242,7 +242,7 @@ def test_body_outside_its_call_has_no_context() -> None:
     other = TrackedDict()
 
     class Probe(TrackedDict):
-        def _tracking_store_item(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # mirrors the base signature
+        def _tracking_store_item(self, value: Any, location: Any = "") -> Any:
             with pytest.raises(RuntimeError):
                 _call_context(other)  # another object's call is not this one's
             return super()._tracking_store_item(value, location)

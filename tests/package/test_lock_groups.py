@@ -22,7 +22,7 @@ WAIT = 20.0
 """Upper bound for every wait; a test that reaches it has found a hang, not a slow run."""
 
 
-def _in_thread(target: Callable[[], Any]) -> Any:  # noqa: ANN401  # returns whatever the target returns
+def _in_thread(target: Callable[[], Any]) -> Any:
     """Run ``target`` in another thread, join it with a bound and return its result."""
     outcome: list[Any] = []
 
@@ -60,7 +60,7 @@ class _SignalLock:
         self.attempted = threading.Event()
         self.attempts = 0
 
-    def acquire(self, *args: Any, **kwargs: Any) -> bool:  # noqa: ANN401  # stand-in for threading.RLock.acquire, which takes any args
+    def acquire(self, *args: Any, **kwargs: Any) -> bool:
         if threading.get_ident() != self._ignore:
             self.attempts += 1
             self.attempted.set()
@@ -543,7 +543,7 @@ class _Counted(TrackedDict):
     reads: ClassVar[dict[str, int]] = {"group": 0, "children": 0}
     watching: ClassVar[bool] = False
 
-    def __getattribute__(self, name: str) -> Any:  # noqa: ANN401  # mirrors object.__getattribute__
+    def __getattribute__(self, name: str) -> Any:
         if _Counted.watching and self.__dict__.get("_watched"):
             if name == "_tracking_group":
                 _Counted.reads["group"] += 1
@@ -593,15 +593,15 @@ def test_the_lock_merge_and_the_unlink_step_do_not_read_descendants() -> None:
 # --- copies get their own group -----------------------------------------------
 
 
-def _copy(node: Any) -> Any:  # noqa: ANN401  # any tracked container
+def _copy(node: Any) -> Any:
     return copy.copy(node)
 
 
-def _deepcopy(node: Any) -> Any:  # noqa: ANN401  # any tracked container
+def _deepcopy(node: Any) -> Any:
     return copy.deepcopy(node)
 
 
-def _pickle(node: Any) -> Any:  # noqa: ANN401  # any tracked container
+def _pickle(node: Any) -> Any:
     return pickle.loads(pickle.dumps(node))  # round trip of a test object
 
 

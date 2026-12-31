@@ -54,7 +54,7 @@ class _BoomDict(TrackedDict):
         return super().tracking_convert_item(value, location)
 
 
-def _held(container: Any) -> list[Any]:  # noqa: ANN401  # any tracked container
+def _held(container: Any) -> list[Any]:
     if isinstance(container, TrackedList):
         return list(list.__iter__(container))
     if isinstance(container, TrackedDict):
@@ -62,7 +62,7 @@ def _held(container: Any) -> list[Any]:  # noqa: ANN401  # any tracked container
     return [container.__dict__.get(name) for name in container._tracking_attributes_to_monitor]
 
 
-def assert_counts_match(container: Any) -> None:  # noqa: ANN401  # any tracked container
+def assert_counts_match(container: Any) -> None:
     """Every linked child's count equals its real occurrences; nothing else is linked."""
     held = [value for value in _held(container) if isinstance(value, TrackBase)]
     linked = container._tracking_child_tracked_items
@@ -79,7 +79,7 @@ def assert_counts_match(container: Any) -> None:  # noqa: ANN401  # any tracked 
 KINDS = ["list", "dict", "declared", "added"]
 
 
-def make(kind: str) -> Any:  # noqa: ANN401  # any container kind
+def make(kind: str) -> Any:
     """Return an empty container of the kind."""
     if kind == "list":
         return TrackedList()
@@ -90,7 +90,7 @@ def make(kind: str) -> Any:  # noqa: ANN401  # any container kind
     return _Added(tracking_record_init=False)
 
 
-def put(container: Any, value: Any) -> None:  # noqa: ANN401  # any container
+def put(container: Any, value: Any) -> None:
     """Store ``value`` in the container (a list appends, a dict adds a key, an attribute sets)."""
     if isinstance(container, TrackedList):
         container.append(value)
@@ -100,7 +100,7 @@ def put(container: Any, value: Any) -> None:  # noqa: ANN401  # any container
         container.kid = value
 
 
-def drop(container: Any, value: Any) -> None:  # noqa: ANN401  # any container
+def drop(container: Any, value: Any) -> None:
     """Remove the first occurrence of ``value`` (by identity) from the container."""
     if isinstance(container, TrackedList):
         for index, item in enumerate(list.__iter__(container)):
@@ -118,17 +118,17 @@ def drop(container: Any, value: Any) -> None:  # noqa: ANN401  # any container
     raise AssertionError("value not held")
 
 
-def holds(container: Any, value: Any) -> bool:  # noqa: ANN401  # any container
+def holds(container: Any, value: Any) -> bool:
     """Return True if ``value`` is a linked child of the container."""
     return bool(value._tracking_uuid in container._tracking_child_tracked_items)
 
 
-def waiting(container: Any, value: Any) -> int:  # noqa: ANN401  # any container
+def waiting(container: Any, value: Any) -> int:
     """Return how many unlinked occurrences of ``value`` the container holds."""
     return int(container._tracking_unlinked_counts.get(id(value), 0))
 
 
-def location_of(container: Any, value: Any) -> Any:  # noqa: ANN401  # any container
+def location_of(container: Any, value: Any) -> Any:
     """Return where the container holds ``value``: index, key or attribute name."""
     if isinstance(container, TrackedList):
         return next(i for i, item in enumerate(list.__iter__(container)) if item is value)
@@ -137,7 +137,7 @@ def location_of(container: Any, value: Any) -> Any:  # noqa: ANN401  # any conta
     return "kid"
 
 
-def assert_forwards(parent: Any, child: Any) -> None:  # noqa: ANN401  # any container
+def assert_forwards(parent: Any, child: Any) -> None:
     """A change to ``child`` is recorded once at ``parent`` with the path through ``child``."""
     before = len(parent.tracking_changes())
     if isinstance(child, TrackedList):

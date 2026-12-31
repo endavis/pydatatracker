@@ -25,7 +25,7 @@ def details(entry: ChangeLogEntry | None) -> dict[str, Any]:
     return {name: value for name, value in entry.extra.items() if name != "type"}
 
 
-def actions(node: Any) -> list[tuple[str, tuple[Any, ...]]]:  # noqa: ANN401  # any container
+def actions(node: Any) -> list[tuple[str, tuple[Any, ...]]]:
     return [
         (entry.action, entry.path) for entry in node.tracking_changes() if entry.action != "init"
     ]
@@ -108,7 +108,7 @@ def test_a_value_the_hook_stores_as_well_is_counted_twice() -> None:
         other: Any
         late: Any
 
-        def _tracking_convert_value(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # hook
+        def _tracking_convert_value(self, value: Any, location: Any = "") -> Any:
             if location == "late":
                 self.other = value
             return value
@@ -161,7 +161,7 @@ def test_a_field_is_converted_with_its_name() -> None:
     places: list[Any] = []
 
     class Recording(Fields):
-        def _tracking_convert_value(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # hook
+        def _tracking_convert_value(self, value: Any, location: Any = "") -> Any:
             places.append(location)
             return value
 

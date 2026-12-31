@@ -513,7 +513,7 @@ def test_conversion_override_flag_is_resolved_at_class_creation() -> None:
 
 def test_a_plain_mixin_with_the_old_hook_name_still_converts() -> None:
     class Doubling:
-        def _tracking_convert_item(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # hook
+        def _tracking_convert_item(self, value: Any, location: Any = "") -> Any:
             return super()._tracking_convert_item(value * 2, location)  # type: ignore[misc]
 
     with pytest.warns(
@@ -538,11 +538,11 @@ def test_a_plain_mixin_with_the_old_hook_name_still_converts() -> None:
 
 def test_a_plain_mixin_below_a_new_definition_is_not_used() -> None:
     class Old:
-        def _tracking_convert_item(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # hook
+        def _tracking_convert_item(self, value: Any, location: Any = "") -> Any:
             return "old"
 
     class New(TrackedDict):
-        def tracking_convert_item(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # hook
+        def tracking_convert_item(self, value: Any, location: Any = "") -> Any:
             return "new"
 
     class Both(New, Old):

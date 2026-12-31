@@ -32,23 +32,24 @@ dev = [
     "pytest>=9.2.0",
     "pytest-cov>=5.0",
     "pytest-xdist>=3.9.0",
-    "ruff>=0.17.7",
-    "mypy>=2.4.1",
+    "ruff>=0.17.8",
+    "mypy>=2.5.0",
     "pre-commit>=4.7.0",
-    "mkdocs-material>=9.8.2",
+    "mkdocs-material>=9.8.3",
     "mkdocstrings[python]>=1.0.8",
-    "pymdown-extensions>=14.0",
+    "griffe>=2.4.0",
+    "pymdown-extensions>=14.0.1",
     "codespell>=2.4.3",
     "pyproject-fmt>=2.31.6",
-    "commitizen>=4.20.1",
+    "commitizen>=4.21.1",
     "pyright>=1.1.414",
     "pyyaml>=6.0.5",
-    "types-pyyaml>=6.0.12.20261206",
+    "types-pyyaml>=6.0.12.20261223",
     "vulture>=2.11",
     "radon>=6.0",
     "pytest-benchmark>=5.3.1",
     "mutmut>=3.10.0",
-    "hypothesis>=6.174.1",
+    "hypothesis>=6.177.3",
 ]
 security = [
     "pip-audit>=2.10.1",
@@ -68,7 +69,7 @@ Issues = "https://github.com/endavis/pydatatracker/issues"
 packages = ["src/pydatatracker"]
 
 # Without an include list the sdist ships everything git tracks, development tooling
-# included. Upstream template issue: endavis/pyproject-template#1525. The generated
+# included. The paths are anchored: a bare name also matches a nested file. The generated
 # src/pydatatracker/_version.py is git-ignored; hatch-vcs adds it to the sdist itself.
 [tool.hatch.build.targets.sdist]
 include = [
@@ -88,7 +89,7 @@ include = [
 
 [tool.hatch.version]
 source = "vcs"
-tag-pattern = "^(?:v|d)(?P<version>.+)$"
+tag-pattern = "^v(?P<version>.+)$"
 fallback-version = "0.0.0"
 
 [tool.hatch.build.hooks.vcs]
@@ -134,6 +135,9 @@ ignore = []
     "B018",    # a bare read is the operation being timed
     "B023",    # each timed case runs inside the loop that defines it
     "RUF001",  # the tables print the micro sign in "µs"
+]
+"tests/package/*.py" = [
+    "ANN401",  # helpers and hooks take any container or stored value, as the package does
 ]
 "src/pydatatracker/**/*.py" = [
     "ANN401",  # tracked containers hold arbitrary user values; Any is the honest type
@@ -313,6 +317,12 @@ directory = "tmp/htmlcov"
 [tool.coverage.xml]
 output = "tmp/coverage.xml"
 
+# The gate over the package alone (#1527), run by tools/package_coverage.py after the
+# combined run above. Its own table: coverage warns about unknown keys under
+# [tool.coverage.*]. A project that sets none gets 80.
+[tool.package_coverage]
+fail_under = 95
+
 [tool.bandit]
 # Anchored `<name>/*`: bandit also substring-matches entries, so a bare `docs` skipped
 # tools/doit/docs.py. Guarded by tests/test_security_triage_skill.py (#1249).
@@ -379,7 +389,7 @@ ignore_decorators = [
 [tool.mutmut]
 source_paths = ["src/"]
 # tests/package/test_doc_examples.py reads README.md and the pages under docs/.
-also_copy = ["README.md", "docs"]
+also_copy = ["README.md", "docs/"]
 # The tests that exercise src/ live in tests/package/, and that directory is the selection.
 # mutmut runs them inside mutants/, a copy holding src/, tests/ and the project files but
 # not tools/ or the rest of the repository. One test there that imports tools or reads a
@@ -389,6 +399,9 @@ also_copy = ["README.md", "docs"]
 # data file it needs goes in also_copy as the narrowest directory that holds it. A file
 # entry under a subdirectory crashes mutmut 3.8, which does not create its parent
 # directory (a top-level file works) (#1275).
+# .github/workflows/mutation-start.yml runs tools/mutation_start_check.py on a pull request,
+# and its paths: filter lists the paths of this table: add one there when you add one here
+# (#1547).
 pytest_add_cli_args_test_selection = ["tests/package"]
 # mutmut passes -x to pytest itself. --assert=plain skips assertion rewriting,
 # which mutmut has no use for: it reads only whether the tests pass (#839).

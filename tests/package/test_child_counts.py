@@ -23,7 +23,7 @@ def _entry(container: TrackBase, child: TrackBase) -> dict[str, Any]:
     return entry
 
 
-def _held(container: Any) -> list[Any]:  # noqa: ANN401  # any tracked container
+def _held(container: Any) -> list[Any]:
     if isinstance(container, TrackedList):
         return list(list.__iter__(container))
     if isinstance(container, TrackedDict):
@@ -31,7 +31,7 @@ def _held(container: Any) -> list[Any]:  # noqa: ANN401  # any tracked container
     return [container.__dict__.get(name) for name in container._tracking_attributes_to_monitor]
 
 
-def assert_counts_match(container: Any) -> None:  # noqa: ANN401  # any tracked container
+def assert_counts_match(container: Any) -> None:
     """Every linked child's count equals its real occurrences; nothing else is linked."""
     held = [value for value in _held(container) if isinstance(value, TrackBase)]
     linked = container._tracking_child_tracked_items
@@ -47,13 +47,13 @@ def assert_counts_match(container: Any) -> None:  # noqa: ANN401  # any tracked 
     assert all(count > 0 for count in unlinked.values())
 
 
-def _forwarded(parent: Any, child: Any, number: int) -> int:  # noqa: ANN401  # any container
+def _forwarded(parent: Any, child: Any, number: int) -> int:
     before = len(parent.tracking_changes())
     child["probe"] = number
     return len(parent.tracking_changes()) - before
 
 
-def _latest_location(parent: Any) -> Any:  # noqa: ANN401  # any container
+def _latest_location(parent: Any) -> Any:
     return parent.tracking_changes()[-1].extra["location"]
 
 
@@ -259,7 +259,7 @@ def test_dict_setdefault_whose_hook_sets_the_key_releases_the_default() -> None:
     child = TrackedDict()
 
     class Hooked(TrackedDict):
-        def tracking_convert_item(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # any value, as the hook does
+        def tracking_convert_item(self, value: Any, location: Any = "") -> Any:
             if location == "k" and not dict.__contains__(self, "k"):
                 dict.__setitem__(self, "k", "set by the hook")
             return value
@@ -280,20 +280,20 @@ class _BoomError(Exception):
 class _FailingList(TrackedList):
     """Raises for a value named ``"boom"``, after earlier items were stored."""
 
-    def tracking_convert_item(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # any value, as the hook does
+    def tracking_convert_item(self, value: Any, location: Any = "") -> Any:
         if value == "boom":
             raise _BoomError
         return value
 
 
 class _FailingDict(TrackedDict):
-    def tracking_convert_item(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # any value, as the hook does
+    def tracking_convert_item(self, value: Any, location: Any = "") -> Any:
         if value == "boom":
             raise _BoomError
         return value
 
 
-def _failing_calls(parent: Any, items: list[Any]) -> list[Callable[[], Any]]:  # noqa: ANN401  # any container
+def _failing_calls(parent: Any, items: list[Any]) -> list[Callable[[], Any]]:
     if isinstance(parent, TrackedList):
         return [
             lambda: parent.extend([*items, "boom"]),
@@ -351,7 +351,7 @@ def test_a_child_a_hook_links_through_tracking_parent_is_unlinked_on_failure() -
     built: list[TrackedDict] = []
 
     class Builder(TrackedList):
-        def tracking_convert_item(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # any value, as the hook does
+        def tracking_convert_item(self, value: Any, location: Any = "") -> Any:
             if value == "build":
                 child = TrackedDict(tracking_parent=self, tracking_location=location)
                 built.append(child)
@@ -374,7 +374,7 @@ def test_a_child_a_hook_links_through_tracking_parent_is_unlinked_on_failure() -
 
 def test_a_single_append_whose_hook_builds_a_child_then_raises_leaves_no_link() -> None:
     class Builder(TrackedList):
-        def tracking_convert_item(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # any value, as the hook does
+        def tracking_convert_item(self, value: Any, location: Any = "") -> Any:
             TrackedDict(tracking_parent=self, tracking_location=location)
             raise _BoomError
 
@@ -388,7 +388,7 @@ def test_a_builtin_write_that_fails_after_the_hook_leaves_no_link() -> None:
     child = TrackedDict()
 
     class Shrinking(TrackedList):
-        def tracking_convert_item(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # any value, as the hook does
+        def tracking_convert_item(self, value: Any, location: Any = "") -> Any:
             if value is child:
                 del self[:]
             return value
@@ -404,7 +404,7 @@ def test_a_nested_store_in_a_hook_keeps_its_child_when_the_outer_call_fails() ->
     nested = TrackedDict()
 
     class Nesting(TrackedList):
-        def tracking_convert_item(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # any value, as the hook does
+        def tracking_convert_item(self, value: Any, location: Any = "") -> Any:
             if value == "nest":
                 self.append(nested)
                 raise _BoomError
@@ -603,13 +603,13 @@ def _lines_in_package(call: Callable[[], None]) -> int:
     """Count the line events inside ``pydatatracker`` while ``call`` runs."""
     lines = 0
 
-    def local(frame: FrameType, event: str, _arg: object) -> Any:  # noqa: ANN401  # any value, as the hook does
+    def local(frame: FrameType, event: str, _arg: object) -> Any:
         nonlocal lines
         if event == "line":
             lines += 1
         return local
 
-    def trace(frame: FrameType, event: str, _arg: object) -> Any:  # noqa: ANN401  # any value, as the hook does
+    def trace(frame: FrameType, event: str, _arg: object) -> Any:
         return local if "pydatatracker" in frame.f_code.co_filename else None
 
     sys.settrace(trace)

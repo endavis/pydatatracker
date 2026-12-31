@@ -1081,7 +1081,7 @@ class _SwapLock:
         self._callback: Callable[[], None] | None = callback
         self.fired = False
 
-    def acquire(self, *args: Any, **kwargs: Any) -> bool:  # noqa: ANN401  # stand-in for threading.Lock.acquire, which takes any args
+    def acquire(self, *args: Any, **kwargs: Any) -> bool:
         if self._callback is not None:
             callback, self._callback = self._callback, None
             self.fired = True

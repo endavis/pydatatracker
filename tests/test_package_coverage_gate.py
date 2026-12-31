@@ -1,25 +1,16 @@
-"""The package-only coverage gate and the sdist include list.
+"""This project's own choices for the package coverage threshold and the sdist include list.
 
-The combined gate (`[tool.coverage.report] fail_under`) measures the package and `tools/`
-together, so it can pass with no package coverage. A second check measures `src/pydatatracker`
-alone, in `doit code_coverage` and in the CI coverage job. Upstream template issues:
-endavis/pyproject-template#1525 (sdist) and #1527 (package coverage).
+The template's tests cover how both work: ``test_package_coverage.py`` and
+``test_sdist_contents.py``. These two check the values this project picked.
 """
 
 from __future__ import annotations
 
-import re
 import tomllib
 from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-DOIT_TESTING = REPO_ROOT / "tools" / "doit" / "testing.py"
-CI_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci.yml"
-PACKAGE_GATE = re.compile(
-    r"coverage report --include='src/pydatatracker/\*' --omit='\*/_version\.py' "
-    r"--fail-under=(\d+)"
-)
 
 
 def _pyproject() -> dict[str, Any]:
@@ -28,32 +19,11 @@ def _pyproject() -> dict[str, Any]:
     return data
 
 
-def test_package_gate_runs_in_doit_and_ci_with_the_same_threshold() -> None:
-    """`doit code_coverage` and the CI coverage job run the same package-only check."""
-    thresholds = {}
-    for path in (DOIT_TESTING, CI_WORKFLOW):
-        # Join adjacent string literals so a command split over lines still matches.
-        text = re.sub(r'"\s*\n\s*"', "", path.read_text(encoding="utf-8"))
-        found = PACKAGE_GATE.findall(text)
-        assert len(found) == 1, f"{path.name} must run the package-only coverage check once"
-        thresholds[path.name] = int(found[0])
-    assert len(set(thresholds.values())) == 1, thresholds
-
-
 def test_package_gate_is_not_looser_than_the_combined_gate() -> None:
     """The package threshold must be a real gate, above the combined one."""
-    combined = _pyproject()["tool"]["coverage"]["report"]["fail_under"]
-    text = CI_WORKFLOW.read_text(encoding="utf-8")
-    package = int(PACKAGE_GATE.findall(text)[0])
-    assert combined < package <= 100
-
-
-def test_package_gate_runs_after_the_combined_gate_in_ci() -> None:
-    """The check reads the data the pytest step wrote, so it must come after it."""
-    text = CI_WORKFLOW.read_text(encoding="utf-8")
-    assert text.index("--cov-report=xml:tmp/coverage.xml") < text.index(
-        "Check the package coverage"
-    )
+    tool = _pyproject()["tool"]
+    combined = tool["coverage"]["report"]["fail_under"]
+    assert combined < tool["package_coverage"]["fail_under"] <= 100
 
 
 def test_sdist_ships_the_package_and_not_the_tooling() -> None:

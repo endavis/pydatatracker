@@ -26,7 +26,7 @@ PARENTS: list[Callable[[], Any]] = [Plain, Line, lambda: TrackedDict({}), lambda
 IDS = ["attr", "attr-exempt", "dict", "list"]
 
 
-def locked(child: Any) -> bool:  # noqa: ANN401  # any tracked object
+def locked(child: Any) -> bool:
     try:
         child["k"] = 1
     except RuntimeError:
@@ -34,7 +34,7 @@ def locked(child: Any) -> bool:  # noqa: ANN401  # any tracked object
     return False
 
 
-def lock_entries(obj: Any) -> int:  # noqa: ANN401  # any tracked object
+def lock_entries(obj: Any) -> int:
     return sum(1 for c in obj.tracking_changes() if c.extra["action"] in {"lock", "unlock"})
 
 

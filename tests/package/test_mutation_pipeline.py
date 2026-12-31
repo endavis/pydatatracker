@@ -53,7 +53,7 @@ class _EqualRaises:
 class _EqualNotBool:
     """Returns a truthy value that is not a ``bool`` from ``==``."""
 
-    def __eq__(self, other: object) -> Any:  # noqa: ANN401  # not a bool on purpose
+    def __eq__(self, other: object) -> Any:
         return "yes"
 
     __hash__ = object.__hash__

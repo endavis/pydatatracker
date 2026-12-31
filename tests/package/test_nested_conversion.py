@@ -18,7 +18,7 @@ from pydatatracker.types._trackbase import (
 )
 
 
-def complete(node: Any) -> bool:  # noqa: ANN401  # any container
+def complete(node: Any) -> bool:
     """Whether ``node``, built from nested plain input, had its values converted."""
     return isinstance(node["inner"], TrackedDict) and node["inner"]["deep"] == 1
 
@@ -50,7 +50,7 @@ def test_a_container_a_hook_builds_after_the_default_conversion_is_complete() ->
     built: list[bool] = []
 
     class Hooked(TrackedDict[str, Any]):
-        def tracking_convert_item(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # hook
+        def tracking_convert_item(self, value: Any, location: Any = "") -> Any:
             converted = super().tracking_convert_item(value, location)
             built.append(complete(build()))
             return converted
@@ -152,7 +152,7 @@ def test_the_decorators_give_a_new_method_the_behavior_of_the_built_in_ones() ->
         @merges_trees
         @check_lock
         @track_changes
-        def add_all(self, values: Any) -> int:  # noqa: ANN401  # any iterable
+        def add_all(self, values: Any) -> int:
             assert type(values) is list
             ctx = _call_context(self)
             for value in values:
@@ -182,7 +182,7 @@ def test_the_decorators_give_a_new_method_the_behavior_of_the_built_in_ones() ->
     assert next(unread) == 1
 
 
-def _busy(node: Any) -> tuple[threading.Thread, threading.Event]:  # noqa: ANN401  # any container
+def _busy(node: Any) -> tuple[threading.Thread, threading.Event]:
     """Hold the tree lock of ``node`` in another thread until the returned event is set."""
     held, let_go = threading.Event(), threading.Event()
 
@@ -224,9 +224,9 @@ def test_a_method_waits_for_the_values_of_pairs_only_when_it_stores_them(pairs: 
 
 
 @pytest.mark.parametrize("value", [{"x": 1}, [1]], ids=["dict", "list"])
-def test_a_hook_can_change_the_converted_child_under_the_key_it_goes_to(value: Any) -> None:  # noqa: ANN401  # either kind
+def test_a_hook_can_change_the_converted_child_under_the_key_it_goes_to(value: Any) -> None:
     class Marking(TrackedDict[str, Any]):
-        def tracking_convert_item(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # hook
+        def tracking_convert_item(self, value: Any, location: Any = "") -> Any:
             child = super().tracking_convert_item(value, location)
             child.clear()
             return child

@@ -18,11 +18,11 @@ class Holder(TrackedAttr):
     tracking_fields: ClassVar[tuple[str, ...]] = ("field", "other")
 
 
-def _attached(parent: Any) -> TrackedDict[str, int]:  # noqa: ANN401  # any container
+def _attached(parent: Any) -> TrackedDict[str, int]:
     return TrackedDict(tracking_parent=parent, tracking_location="attached")
 
 
-def _reported(parent: Any, child: TrackedDict[str, int]) -> tuple[Any, ...]:  # noqa: ANN401  # any value
+def _reported(parent: Any, child: TrackedDict[str, int]) -> tuple[Any, ...]:
     """Return where ``parent`` says a change to ``child`` happened."""
     child["x"] = child.get("x", 0) + 1
     entry = parent.tracking_last_change()
@@ -68,7 +68,7 @@ def test_a_second_store_does_not_move_the_child() -> None:
 
 def test_a_failed_store_gives_the_attached_location_back() -> None:
     class Failing(TrackedDict[str, Any]):
-        def tracking_convert_item(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # any value
+        def tracking_convert_item(self, value: Any, location: Any = "") -> Any:
             if value == "fail":
                 raise ValueError("rejected")
             return value
@@ -94,7 +94,7 @@ def test_a_late_attachment_does_not_move_a_child_stored_meanwhile() -> None:
     made: list[TrackedDict[str, int]] = []
 
     class Maker(TrackedDict[str, Any]):
-        def tracking_convert_item(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # any value
+        def tracking_convert_item(self, value: Any, location: Any = "") -> Any:
             if value != "make":
                 return value
             thread.start()

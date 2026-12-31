@@ -229,7 +229,7 @@ def task_profile():
     """Profile the application."""
     return {
         "actions": [
-            "uv run py-spy record -o tmp/profile.svg -- python -m pydatatracker",
+            "uv run py-spy record -o tmp/profile.svg -- python examples/quick_start.py",
         ],
         "title": title_with_actions,
     }
@@ -238,7 +238,7 @@ def task_profile_memory():
     """Profile memory usage."""
     return {
         "actions": [
-            "memray run -o tmp/memray.bin python -m pydatatracker",
+            "memray run -o tmp/memray.bin examples/quick_start.py",
             "memray flamegraph tmp/memray.bin -o tmp/memray.html",
         ],
         "title": title_with_actions,
@@ -436,6 +436,8 @@ uv run pipdeptree --reverse  # Show what depends on a package
 ## Building Extensible Applications with Entry Points
 
 Python entry points enable plugin architectures that allow users to extend your package without modifying core code.
+
+> **Hypothetical code.** This project ships none of the modules this section shows (`plugin_interface.py`, `plugin_loader.py`, `main.py`, the plugin types) and no `export` command. They illustrate the pattern; you create them in your own package.
 
 ### Why Use Entry Points?
 
@@ -716,6 +718,8 @@ Exporting to data.csv
 ### Testing Plugin Systems
 
 **Test plugin discovery:**
+
+<!-- doc-check: hypothetical -->
 
 ```python
 # tests/test_plugins.py

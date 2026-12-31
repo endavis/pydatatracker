@@ -21,7 +21,7 @@ WAIT = 20.0
 
 
 @contextmanager
-def busy(node: Any) -> Iterator[Callable[[], None]]:  # noqa: ANN401  # any container
+def busy(node: Any) -> Iterator[Callable[[], None]]:
     """Keep the tree of ``node`` locked in another thread; yields a function that lets go."""
     held, let_go = threading.Event(), threading.Event()
 
@@ -62,11 +62,11 @@ def in_time(work: Callable[[], object]) -> bool:
     return not thread.is_alive()
 
 
-def linked(parent: Any, child: Any) -> bool:  # noqa: ANN401  # any containers
+def linked(parent: Any, child: Any) -> bool:
     return child._tracking_uuid in parent._tracking_child_tracked_items
 
 
-def path_of_change(parent: Any, child: Any) -> tuple[Any, ...]:  # noqa: ANN401  # any containers
+def path_of_change(parent: Any, child: Any) -> tuple[Any, ...]:
     """Change ``child`` and return where ``parent`` says it happened."""
     child["changed"] = object()
     entry = parent.tracking_last_change()
@@ -150,7 +150,7 @@ def test_a_value_taken_out_while_the_thread_waits_for_its_tree_is_not_linked(
     child: TrackedDict[str, Any] = TrackedDict()
     acquire = parent._tracking_acquire_for_link
 
-    def slow(value: Any) -> Any:  # noqa: ANN401  # forwarded
+    def slow(value: Any) -> Any:
         del parent["here"]
         return acquire(value)
 
@@ -172,7 +172,7 @@ class Building(TrackedDict[str, Any]):
     made: Any = None
     release: Callable[[], None] | None = None
 
-    def tracking_convert_item(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # hook
+    def tracking_convert_item(self, value: Any, location: Any = "") -> Any:
         if value == "build":
             self.made = TrackedDict(tracking_parent=self.other, tracking_location="built")
             assert not linked(self.other, self.made)
@@ -273,7 +273,7 @@ def test_every_argument_is_merged_before_the_call_whatever_comes_first(
     put_off: list[object] = []
     original = _locks._DeferredLink.__init__
 
-    def spy(self: Any, *args: Any) -> None:  # noqa: ANN401  # forwarded
+    def spy(self: Any, *args: Any) -> None:
         put_off.append(self)
         original(self, *args)
 

@@ -17,7 +17,7 @@ def failing(_entry: ChangeLogEntry) -> None:
     raise ValueError(RAISED)
 
 
-def keys(node: Any) -> list[Any]:  # noqa: ANN401  # any container
+def keys(node: Any) -> list[Any]:
     """Return the last path element of every change the node recorded."""
     return [entry.path[-1] for entry in node.tracking_changes() if entry.path]
 
@@ -192,7 +192,7 @@ def test_a_failure_in_one_parent_does_not_keep_the_entry_from_the_next() -> None
     class Broken(TrackedDict[str, Any]):
         broken = False
 
-        def _tracking_receive_change(self, change_log_entry: ChangeLogEntry) -> Any:  # noqa: ANN401  # forwarded
+        def _tracking_receive_change(self, change_log_entry: ChangeLogEntry) -> Any:
             if self.broken:
                 raise ValueError("cannot record")
             return super()._tracking_receive_change(change_log_entry)
@@ -261,7 +261,7 @@ def test_a_change_made_by_an_observer_is_in_every_history_at_once() -> None:
 
 def test_a_change_made_by_a_hook_comes_before_the_call_it_ran_in() -> None:
     class Hooked(TrackedList[Any]):
-        def tracking_convert_item(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # hook
+        def tracking_convert_item(self, value: Any, location: Any = "") -> Any:
             if value == "nested":
                 self.append(1)
                 seen.append([entry.action for entry in root.tracking_changes()])

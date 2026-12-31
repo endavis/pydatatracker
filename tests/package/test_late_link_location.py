@@ -15,21 +15,21 @@ class Holder(TrackedAttr):
     c: Any
 
 
-def _put(parent: Any, key: Any, value: Any) -> None:  # noqa: ANN401  # any container
+def _put(parent: Any, key: Any, value: Any) -> None:
     if isinstance(parent, TrackedAttr):
         setattr(parent, key, value)
     else:
         parent[key] = value
 
 
-def _take(parent: Any, key: Any) -> None:  # noqa: ANN401  # any container
+def _take(parent: Any, key: Any) -> None:
     if isinstance(parent, TrackedAttr):
         delattr(parent, key)
     else:
         del parent[key]
 
 
-def _reported(parent: Any, value: TrackedDict[str, Any]) -> tuple[Any, ...]:  # noqa: ANN401  # any container
+def _reported(parent: Any, value: TrackedDict[str, Any]) -> tuple[Any, ...]:
     """Break the cycle, change ``value`` and return where ``parent`` says it happened."""
     del value["up"]
     value["x"] = 1
@@ -87,7 +87,7 @@ def test_a_cycle_broken_while_the_value_is_being_stored() -> None:
     """The key is not written yet when the value is linked: it is where it is about to be."""
 
     class Hooked(TrackedDict[str, Any]):
-        def tracking_convert_item(self, value: Any, location: Any = "") -> Any:  # noqa: ANN401  # hook
+        def tracking_convert_item(self, value: Any, location: Any = "") -> Any:
             if location == "last":
                 child.pop("up")
             return value
